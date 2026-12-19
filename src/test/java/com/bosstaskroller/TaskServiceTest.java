@@ -236,6 +236,8 @@ public class TaskServiceTest
 		assertEquals("Tanzanite fang", t.status());
 		assertEquals(List.of("Boss task done: Get a unique from Zulrah"), told);
 		assertTrue(service.findBoss("hueycoatl").isUnique("Tome of earth (empty)"));
+		assertTrue(service.findBoss("zulrah").isUnique("Zul-andra teleport"));
+		assertTrue(service.findBoss("mad-angel").isUnique("Ardeaglais teleport"));
 	}
 
 	@Test

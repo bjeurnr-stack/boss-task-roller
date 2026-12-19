@@ -49,6 +49,7 @@ class BossTaskPanel extends PluginPanel
 	private final JLabel note = Ui.text("");
 	private final BingoPanel bingo;
 	private final GroupPanel group;
+	private final GroupService groupService;
 
 	private final JLabel poolCount = Ui.text("");
 	private final JComboBox<TaskSize> size = new JComboBox<>(TaskSize.values());
@@ -65,6 +66,7 @@ class BossTaskPanel extends PluginPanel
 	BossTaskPanel(TaskService service, GroupService groupService, BiConsumer<JLabel, Drop> itemIcons, Runnable onChange)
 	{
 		this.service = service;
+		this.groupService = groupService;
 		this.onChange = onChange;
 		setLayout(new RowLayout(8));
 		setBackground(ColorScheme.DARK_GRAY_COLOR);
@@ -79,7 +81,7 @@ class BossTaskPanel extends PluginPanel
 			service.finish();
 			refreshAll();
 		});
-		bingo = new BingoPanel(service, itemIcons, this::refreshTasks);
+		bingo = new BingoPanel(service, groupService, itemIcons, this::refreshTasks);
 		group = new GroupPanel(service, groupService, itemIcons, this::refreshAll);
 
 		JPanel task = Ui.column(6);
@@ -128,9 +130,17 @@ class BossTaskPanel extends PluginPanel
 
 	private void paintTabs()
 	{
+		if (tabs.get(tab) == group)
+		{
+			groupService.setNewTask(false);
+		}
+		else if (tabs.get(tab) == bingo)
+		{
+			groupService.setNewRace(false);
+		}
 		for (int i = 0; i < tabs.size(); i++)
 		{
-			boolean wants = tabs.get(i) == group && group.hasOffer();
+			boolean wants = tabs.get(i) == group && groupService.isNewTask() || tabs.get(i) == bingo && groupService.isNewRace();
 			tabButtons.get(i).setBackground(i == tab ? Ui.PAPER : ColorScheme.DARKER_GRAY_COLOR);
 			tabButtons.get(i).setForeground(i == tab ? Ui.BROWN : wants ? Ui.YELLOW : ColorScheme.LIGHT_GRAY_COLOR);
 		}

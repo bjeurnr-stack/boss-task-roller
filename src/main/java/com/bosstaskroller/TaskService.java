@@ -9,11 +9,13 @@ import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Random;
 import java.util.Set;
 import java.util.function.Consumer;
 import java.util.function.Predicate;
 import java.util.stream.Collectors;
+import java.util.stream.Stream;
 import javax.annotation.Nullable;
 import lombok.Setter;
 import lombok.extern.slf4j.Slf4j;
@@ -75,11 +77,14 @@ class TaskService
 		if (!isKnown(state.getGroup()))
 		{
 			state.setGroup(null);
-			state.setGroupId(null);
 		}
 		if (state.getBingo() != null && !state.getBingo().getCells().stream().allMatch(this::isKnown))
 		{
 			state.setBingo(null);
+		}
+		if (state.getRace() != null && !state.getRace().getCells().stream().allMatch(this::isKnown))
+		{
+			state.setRace(null);
 		}
 		state.getFinished().removeIf(t -> !isKnown(t));
 		// A clock never runs on from an earlier session
@@ -147,10 +152,47 @@ class TaskService
 		return state.getGroupId();
 	}
 
-	void setGroup(@Nullable String id, @Nullable Task t)
+	long getGroupAt()
 	{
+		return state.getGroupAt();
+	}
+
+	@Nullable
+	String getGroupParty()
+	{
+		return state.getGroupParty();
+	}
+
+	/** Starts a group task. The old one goes to the log if anything happened on it. */
+	void setGroup(String id, long at, @Nullable String party, Task t)
+	{
+		if (state.getGroup() != null && state.getGroup().isStarted())
+		{
+			log(state.getGroup());
+		}
 		state.setGroupId(id);
+		state.setGroupAt(at);
+		state.setGroupParty(party);
 		state.setGroup(t);
+		save();
+	}
+
+	void setGroupParty(@Nullable String party)
+	{
+		state.setGroupParty(party);
+		save();
+	}
+
+	/** The card the group races on. */
+	@Nullable
+	Bingo getRace()
+	{
+		return state.getRace();
+	}
+
+	void setRace(@Nullable Bingo b)
+	{
+		state.setRace(b);
 		save();
 	}
 
@@ -235,6 +277,20 @@ class TaskService
 	/** Makes a new card. Each boss is used once, unless there are too few. */
 	boolean rollBingo(int size)
 	{
+		Bingo bingo = createBingo(size);
+		if (bingo == null)
+		{
+			return false;
+		}
+		state.setBingo(bingo);
+		save();
+		return true;
+	}
+
+	/** Makes a card without saving it, or null when nothing can be rolled. */
+	@Nullable
+	Bingo createBingo(int size)
+	{
 		// Time goals have a clock to start, which doesn't work for many at once
 		Set<GoalType> goals = EnumSet.noneOf(GoalType.class);
 		goals.addAll(store.getGoals());
@@ -247,7 +303,7 @@ class TaskService
 			.filter(b -> isIncluded(b) && goals.stream().anyMatch(b::supports)).collect(Collectors.toList());
 		if (pool.isEmpty() || !store.isReady())
 		{
-			return false;
+			return null;
 		}
 		Bingo bingo = new Bingo();
 		bingo.setSize(size);
@@ -257,15 +313,7 @@ class TaskService
 		{
 			bingo.getCells().add(createTask(pool.get(i % pool.size()), goals));
 		}
-		state.setBingo(bingo);
-		save();
-		return true;
-	}
-
-	void clearBingo()
-	{
-		state.setBingo(null);
-		save();
+		return bingo;
 	}
 
 	int rollAmount(Boss b, GoalType goal)
@@ -359,7 +407,6 @@ class TaskService
 		{
 			log(state.getGroup());
 			state.setGroup(null);
-			state.setGroupId(null);
 			save();
 		}
 	}
@@ -417,18 +464,24 @@ class TaskService
 		{
 			list.add(state.getGroup());
 		}
-		if (state.getBingo() != null)
+		for (Bingo b : cards())
 		{
-			state.getBingo().getCells().stream().filter(t -> !t.isComplete()).forEach(list::add);
+			b.getCells().stream().filter(t -> !t.isComplete()).forEach(list::add);
 		}
 		return list;
+	}
+
+	/** The own card and the group's, as far as there are any. */
+	private List<Bingo> cards()
+	{
+		return Stream.of(state.getBingo(), state.getRace()).filter(Objects::nonNull).collect(Collectors.toList());
 	}
 
 	/** Runs an event on every active task and reports the goals it reached. Returns true if any used it. */
 	private boolean update(Predicate<Task> event)
 	{
-		Bingo bingo = state.getBingo();
-		int lines = bingo == null ? 0 : bingo.getLines();
+		List<Bingo> cards = cards();
+		int[] lines = cards.stream().mapToInt(Bingo::getLines).toArray();
 		boolean changed = false;
 		for (Task t : activeTasks())
 		{
@@ -440,13 +493,18 @@ class TaskService
 			changed = true;
 			if (!was && t.isComplete())
 			{
-				boolean cell = t != state.getCurrent() && t != state.getGroup();
-				onReached.accept((cell ? "Bingo square done: " : t.isGroup() ? "Group task done: " : "Boss task done: ") + describe(t));
+				onReached.accept((t == state.getCurrent() ? "Boss task done: " : t == state.getGroup() ? "Group task done: "
+					: t.isGroup() ? "Race square done: " : "Bingo square done: ") + describe(t));
 			}
 		}
-		if (bingo != null && bingo.getLines() > lines)
+		for (int i = 0; i < lines.length; i++)
 		{
-			onReached.accept(bingo.isComplete() ? "Bingo! Your whole card is done." : "Bingo! You finished a line.");
+			Bingo b = cards.get(i);
+			if (b.getLines() > lines[i])
+			{
+				onReached.accept((b == state.getRace() ? "Group race: bingo! " : "Bingo! ")
+					+ (b.isComplete() ? "Your whole card is done." : "You finished a line."));
+			}
 		}
 		return changed;
 	}
@@ -531,6 +589,7 @@ class TaskService
 
 	void save()
 	{
+		cards().forEach(b -> b.updateTimes(System.currentTimeMillis()));
 		store.saveState(gson.toJson(state));
 	}
 }

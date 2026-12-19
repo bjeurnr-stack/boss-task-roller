@@ -122,6 +122,7 @@ public class BossTaskRollerPlugin extends Plugin
 		service = new TaskService(loadBosses(gson), gson, new ConfigStore(), new Random());
 		service.setOnReached(text -> notifier.notify(config.notifyDone(), text));
 		group = new GroupService(service, new RuneLiteParty());
+		group.setOnNews(text -> notifier.notify(config.notifyGroup(), text));
 		panel = new BossTaskPanel(service, group,
 			(label, drop) -> itemManager.getImage(drop.getId(), (int) Math.min(Integer.MAX_VALUE, drop.getQuantity()),
 				drop.getQuantity() > 1).addTo(label),
@@ -137,6 +138,8 @@ public class BossTaskRollerPlugin extends Plugin
 		overlayManager.add(overlay);
 		wsClient.registerMessage(BossTaskRollerTask.class);
 		wsClient.registerMessage(BossTaskRollerProgress.class);
+		wsClient.registerMessage(BossTaskRollerBingo.class);
+		wsClient.registerMessage(BossTaskRollerBingoProgress.class);
 	}
 
 	@Override
@@ -144,6 +147,8 @@ public class BossTaskRollerPlugin extends Plugin
 	{
 		wsClient.unregisterMessage(BossTaskRollerTask.class);
 		wsClient.unregisterMessage(BossTaskRollerProgress.class);
+		wsClient.unregisterMessage(BossTaskRollerBingo.class);
+		wsClient.unregisterMessage(BossTaskRollerBingoProgress.class);
 		overlayManager.remove(overlay);
 		clientToolbar.removeNavigation(navButton);
 		panel.stop();
@@ -172,12 +177,17 @@ public class BossTaskRollerPlugin extends Plugin
 				return;
 			}
 			String before = groupProgress();
+			int squares = raceProgress();
 			if (change.getAsBoolean())
 			{
 				panel.refreshTasks();
 				if (!groupProgress().equals(before))
 				{
 					group.sendProgress();
+				}
+				if (raceProgress() != squares)
+				{
+					group.sendRaceProgress();
 				}
 			}
 		});
@@ -188,6 +198,12 @@ public class BossTaskRollerPlugin extends Plugin
 	{
 		Task t = service.getGroup();
 		return t == null ? "" : t.getKills() + " " + t.getTotalValue() + " " + t.getElapsed() / Task.MINUTE + " " + t.isComplete();
+	}
+
+	private int raceProgress()
+	{
+		Bingo b = service.getRace();
+		return b == null ? 0 : b.getSquares();
 	}
 
 	@Subscribe
@@ -237,6 +253,7 @@ public class BossTaskRollerPlugin extends Plugin
 			{
 				panel.stop();
 				service.reload();
+				group.onAccount();
 				panel.refreshAll();
 			}
 		});
@@ -281,6 +298,18 @@ public class BossTaskRollerPlugin extends Plugin
 	public void onBossTaskRollerProgress(BossTaskRollerProgress event)
 	{
 		onParty(() -> group.onProgress(event));
+	}
+
+	@Subscribe
+	public void onBossTaskRollerBingo(BossTaskRollerBingo event)
+	{
+		onParty(() -> group.onRace(event));
+	}
+
+	@Subscribe
+	public void onBossTaskRollerBingoProgress(BossTaskRollerBingoProgress event)
+	{
+		onParty(() -> group.onRaceProgress(event));
 	}
 
 	@Subscribe

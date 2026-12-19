@@ -138,11 +138,10 @@ public class PanelPreview
 
 		shot("7", 2);
 		inParty = true;
-		BossTaskRollerTask m = new BossTaskRollerTask("00000000-0000-0000-0000-000000000001", "cerberus", GoalType.KILLS, 40);
+		shot("8", 2);
+		BossTaskRollerTask m = new BossTaskRollerTask("00000000-0000-0000-0000-000000000001", "cerberus", GoalType.KILLS, 40, 1);
 		m.setMemberId(1);
 		group.onTask(m);
-		shot("8", 2);
-		group.accept();
 		service.adjust(service.getGroup(), 12);
 		for (int i = 1; i < 3; i++)
 		{
@@ -151,6 +150,21 @@ public class PanelPreview
 			group.onProgress(p);
 		}
 		shot("9", 2);
+		shot("12", 1);
+		group.rollRace(3);
+		for (int i : new int[]{0, 1, 4})
+		{
+			service.getRace().getCells().get(i).setManual(500);
+			service.getRace().getCells().get(i).setUnique("x");
+			service.getRace().getCells().get(i).addDrop(new Drop(1, "Coins", 1, 99_000_000));
+		}
+		for (int i = 1; i < 3; i++)
+		{
+			BossTaskRollerBingoProgress p = new BossTaskRollerBingoProgress(service.getRace().getId(), i == 1 ? 7 : 511, 5 - i, i == 1 ? 0 : 9);
+			p.setMemberId(i);
+			group.onRaceProgress(p);
+		}
+		shot("13", 1);
 		service.finishGroup();
 		shot("10", 3);
 		shot("11", 4);

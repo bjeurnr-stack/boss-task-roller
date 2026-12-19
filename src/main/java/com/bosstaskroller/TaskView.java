@@ -11,6 +11,7 @@ import javax.swing.JPanel;
 import javax.swing.JProgressBar;
 import javax.swing.SwingConstants;
 import lombok.Getter;
+import lombok.Setter;
 import net.runelite.client.ui.FontManager;
 import net.runelite.client.util.LinkBrowser;
 
@@ -36,6 +37,9 @@ class TaskView
 	private final JButton finish = Ui.button("Finish", "Move this task to the log");
 	private final DropsView drops;
 
+	/** Whether the player can put the task away. */
+	@Setter
+	private boolean finishable = true;
 	private Task task;
 	private Boss pictured;
 
@@ -128,7 +132,10 @@ class TaskView
 			controls.add(less);
 			controls.add(more);
 		}
-		controls.add(finish);
+		if (finishable)
+		{
+			controls.add(finish);
+		}
 		clock.setEnabled(!t.isComplete());
 		clock.setText(t.isRunning() ? "Pause" : "Start");
 		less.setEnabled(t.getKills() > 0);
@@ -136,7 +143,7 @@ class TaskView
 		drops.show(t, b);
 
 		bar.setVisible(true);
-		controls.setVisible(true);
+		controls.setVisible(controls.getComponentCount() > 0);
 		bottom.setVisible(true);
 	}
 

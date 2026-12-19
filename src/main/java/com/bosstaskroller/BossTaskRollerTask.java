@@ -19,4 +19,6 @@ class BossTaskRollerTask extends PartyMemberMessage
 	String boss;
 	GoalType goal;
 	int amount;
+	/** When it was rolled, as the newest task wins. 0 from version 1.1. */
+	long rolledAt;
 }
