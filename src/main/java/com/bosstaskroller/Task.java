@@ -19,6 +19,8 @@ class Task
 	/** Kills seen through kill count messages. */
 	private int kcKills;
 	private int lastKc = -1;
+	/** Which kill count that was, as raid modes have their own. */
+	private String lastKcBoss;
 	/** Kills seen through loot. */
 	private int lootKills;
 	/** Correction made with the +1 and -1 buttons. */

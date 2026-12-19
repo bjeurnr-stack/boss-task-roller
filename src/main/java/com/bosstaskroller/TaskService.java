@@ -486,11 +486,13 @@ class TaskService
 	{
 		boolean used = update(t ->
 		{
-			if (!t.isCounting() || !boss(t).getKc().contains(m.getBoss()) || t.getLastKc() == m.getCount())
+			if (!t.isCounting() || !boss(t).getKc().contains(m.getBoss())
+				|| t.getLastKc() == m.getCount() && (t.getLastKcBoss() == null || t.getLastKcBoss().equals(m.getBoss())))
 			{
 				return false;
 			}
 			t.setLastKc(m.getCount());
+			t.setLastKcBoss(m.getBoss());
 			t.setKcKills(t.getKcKills() + 1);
 			return true;
 		});

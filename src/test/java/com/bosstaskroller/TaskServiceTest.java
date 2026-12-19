@@ -324,4 +324,34 @@ public class TaskServiceTest
 		assertEquals(GoalType.KILLS, service.getCurrent().getGoal());
 		assertEquals("3 / 20", service.getCurrent().status());
 	}
+
+	@Test
+	public void harderRaidModesCountForTheNormalRaid()
+	{
+		String[][] raids = {
+			{"toa", "toa-expert", "Tombs of Amascut", "Tombs of Amascut: Expert Mode", "Tombs of Amascut: Entry Mode"},
+			{"tob", "tob-hm", "Theatre of Blood", "Theatre of Blood: Hard Mode", "Theatre of Blood: Entry Mode"},
+			{"cox", "cox-cm", "Chambers of Xeric", "Chambers of Xeric Challenge Mode", "Chambers of Something"}};
+		for (String[] r : raids)
+		{
+			Task t = rollOnly(r[0]);
+			t.setAmount(10);
+			assertTrue(service.onKillCount(raid(r[2])));
+			// Both modes can happen to be at the same count
+			assertTrue(service.onKillCount(raid(r[3])));
+			assertFalse(service.onKillCount(raid(r[3])));
+			assertFalse(service.onKillCount(raid(r[4])));
+			assertEquals(2, t.getDone());
+
+			t = rollOnly(r[1]);
+			assertFalse(service.onKillCount(raid(r[2])));
+			assertTrue(service.onKillCount(raid(r[3])));
+			assertEquals(1, t.getDone());
+		}
+	}
+
+	private static KillCountMessage raid(String name)
+	{
+		return kc("Your completed " + name + " count is: <col=ff0000>22</col>.");
+	}
 }
