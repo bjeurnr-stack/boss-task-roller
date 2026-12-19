@@ -1,0 +1,16 @@
+.gradle
+build
+out/
+.tmp/
+.idea/
+*.iml
+.project
+.settings/
+.classpath
+nbactions.xml
+nb-configuration.xml
+nbproject/
+*.class
+
+# Local helper for starting the developer client
+Start test RuneLite.bat
