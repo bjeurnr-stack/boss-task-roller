@@ -9,6 +9,7 @@ import java.io.InputStreamReader;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.EnumSet;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Random;
@@ -21,13 +22,22 @@ import lombok.Getter;
 import lombok.Value;
 import net.runelite.api.ChatMessageType;
 import net.runelite.api.events.ChatMessage;
+import net.runelite.api.events.GameTick;
 import net.runelite.client.Notifier;
+import net.runelite.client.callback.ClientThread;
 import net.runelite.client.config.ConfigManager;
 import net.runelite.client.eventbus.Subscribe;
 import net.runelite.client.events.ConfigChanged;
+import net.runelite.client.events.PartyChanged;
 import net.runelite.client.events.RuneScapeProfileChanged;
 import net.runelite.client.game.ItemManager;
 import net.runelite.client.game.ItemStack;
+import net.runelite.client.party.PartyMember;
+import net.runelite.client.party.PartyService;
+import net.runelite.client.party.WSClient;
+import net.runelite.client.party.events.UserPart;
+import net.runelite.client.party.messages.PartyMemberMessage;
+import net.runelite.client.party.messages.UserSync;
 import net.runelite.client.plugins.Plugin;
 import net.runelite.client.plugins.PluginDescriptor;
 import net.runelite.client.plugins.loottracker.LootReceived;
@@ -64,7 +74,17 @@ public class BossTaskRollerPlugin extends Plugin
 	@Inject
 	private Gson gson;
 
+	@Inject
+	private PartyService partyService;
+	@Inject
+	private WSClient wsClient;
+	@Inject
+	private ClientThread clientThread;
+
 	private TaskService service;
+	private GroupService group;
+	/** When the last game tick was, for the clock of time goals. Client thread only. */
+	private long lastTick;
 	private BossTaskPanel panel;
 	private NavigationButton navButton;
 
@@ -76,8 +96,8 @@ public class BossTaskRollerPlugin extends Plugin
 	static class Progress
 	{
 		String name;
-		int done;
-		int amount;
+		String status;
+		boolean complete;
 	}
 
 	@Provides
@@ -100,7 +120,9 @@ public class BossTaskRollerPlugin extends Plugin
 	protected void startUp() throws Exception
 	{
 		service = new TaskService(loadBosses(gson), gson, new ConfigStore(), new Random());
-		panel = new BossTaskPanel(service,
+		service.setOnReached(text -> notifier.notify(config.notifyDone(), text));
+		group = new GroupService(service, new RuneLiteParty());
+		panel = new BossTaskPanel(service, group,
 			(label, drop) -> itemManager.getImage(drop.getId(), (int) Math.min(Integer.MAX_VALUE, drop.getQuantity()),
 				drop.getQuantity() > 1).addTo(label),
 			this::updateProgress);
@@ -113,16 +135,22 @@ public class BossTaskRollerPlugin extends Plugin
 			.build();
 		clientToolbar.addNavigation(navButton);
 		overlayManager.add(overlay);
+		wsClient.registerMessage(BossTaskRollerTask.class);
+		wsClient.registerMessage(BossTaskRollerProgress.class);
 	}
 
 	@Override
 	protected void shutDown()
 	{
+		wsClient.unregisterMessage(BossTaskRollerTask.class);
+		wsClient.unregisterMessage(BossTaskRollerProgress.class);
 		overlayManager.remove(overlay);
 		clientToolbar.removeNavigation(navButton);
 		panel.stop();
+		service.save();
 		progress = null;
 		panel = null;
+		group = null;
 		service = null;
 		navButton = null;
 	}
@@ -131,10 +159,10 @@ public class BossTaskRollerPlugin extends Plugin
 	{
 		// Nothing during a spin, so the overlay doesn't give the result away
 		Task t = service == null || panel == null || panel.isRolling() ? null : service.getCurrent();
-		progress = t == null ? null : new Progress(service.boss(t).getName(), t.getDone(), t.getAmount());
+		progress = t == null ? null : new Progress(service.boss(t).getName(), t.status(), t.isComplete());
 	}
 
-	/** Runs a change on the Swing thread and tells the player if it completed the task. */
+	/** Runs a change to the tasks on the Swing thread and shows it, also to the party. */
 	private void change(BooleanSupplier change)
 	{
 		SwingUtilities.invokeLater(() ->
@@ -143,17 +171,23 @@ public class BossTaskRollerPlugin extends Plugin
 			{
 				return;
 			}
-			Task t = service.getCurrent();
-			boolean was = t != null && t.isComplete();
+			String before = groupProgress();
 			if (change.getAsBoolean())
 			{
-				panel.refreshTask();
-				if (!was && t != null && t.isComplete())
+				panel.refreshTasks();
+				if (!groupProgress().equals(before))
 				{
-					notifier.notify(config.notifyDone(), "Boss task done: " + service.boss(t).describe(t.getAmount()));
+					group.sendProgress();
 				}
 			}
 		});
+	}
+
+	/** What the party wants to know. Clocks only once a minute. */
+	private String groupProgress()
+	{
+		Task t = service.getGroup();
+		return t == null ? "" : t.getKills() + " " + t.getTotalValue() + " " + t.getElapsed() / Task.MINUTE + " " + t.isComplete();
 	}
 
 	@Subscribe
@@ -211,15 +245,126 @@ public class BossTaskRollerPlugin extends Plugin
 	@Subscribe
 	public void onConfigChanged(ConfigChanged event)
 	{
-		if (BossTaskRollerConfig.GROUP.equals(event.getGroup()) && BossTaskRollerConfig.TASK_SIZE.equals(event.getKey()))
+		if (BossTaskRollerConfig.GROUP.equals(event.getGroup()) && !STATE.equals(event.getKey())
+			&& !EXCLUDED.equals(event.getKey()))
 		{
 			SwingUtilities.invokeLater(() ->
 			{
 				if (panel != null)
 				{
-					panel.refreshSize();
+					panel.refreshAll();
 				}
 			});
+		}
+	}
+
+	@Subscribe
+	public void onGameTick(GameTick event)
+	{
+		long now = System.currentTimeMillis();
+		// A long gap means the game was not running, such as after logging in again
+		long passed = Math.min(now - lastTick, 2000);
+		lastTick = now;
+		if (passed > 0)
+		{
+			change(() -> service.onTime(passed));
+		}
+	}
+
+	@Subscribe
+	public void onBossTaskRollerTask(BossTaskRollerTask event)
+	{
+		onParty(() -> group.onTask(event));
+	}
+
+	@Subscribe
+	public void onBossTaskRollerProgress(BossTaskRollerProgress event)
+	{
+		onParty(() -> group.onProgress(event));
+	}
+
+	@Subscribe
+	public void onUserSync(UserSync event)
+	{
+		onParty(() -> group.onJoin());
+	}
+
+	@Subscribe
+	public void onUserPart(UserPart event)
+	{
+		onParty(() -> group.onLeave(event.getMemberId()));
+	}
+
+	@Subscribe
+	public void onPartyChanged(PartyChanged event)
+	{
+		onParty(() -> group.onPartyChanged());
+	}
+
+	private void onParty(Runnable change)
+	{
+		SwingUtilities.invokeLater(() ->
+		{
+			if (panel != null)
+			{
+				change.run();
+				panel.refreshTasks();
+			}
+		});
+	}
+
+	private class RuneLiteParty implements PartyLink
+	{
+		@Override
+		public boolean isInParty()
+		{
+			return partyService.isInParty();
+		}
+
+		@Override
+		public String getCode()
+		{
+			return partyService.getPartyPassphrase();
+		}
+
+		@Override
+		public void create()
+		{
+			// Codes are made from item names, which have to be read on the client thread
+			clientThread.invokeLater(() -> partyService.changeParty(partyService.generatePassphrase()));
+		}
+
+		@Override
+		public void join(String code)
+		{
+			partyService.changeParty(code);
+		}
+
+		@Override
+		public void leave()
+		{
+			partyService.changeParty(null);
+		}
+
+		@Override
+		public void send(PartyMemberMessage message)
+		{
+			partyService.send(message);
+		}
+
+		@Override
+		public boolean isMe(long memberId)
+		{
+			PartyMember me = partyService.getLocalMember();
+			return me != null && me.getMemberId() == memberId;
+		}
+
+		@Override
+		public String getName(long memberId)
+		{
+			PartyMember m = partyService.getMemberById(memberId);
+			String name = m == null ? null : m.getDisplayName();
+			return name == null || name.startsWith("<") ? "Friend " + Math.abs(memberId % 1000) : name;
 		}
 	}
 
@@ -261,6 +406,37 @@ public class BossTaskRollerPlugin extends Plugin
 		public void saveExcluded(Set<String> ids)
 		{
 			configManager.setConfiguration(BossTaskRollerConfig.GROUP, EXCLUDED, String.join(",", new TreeSet<>(ids)));
+		}
+
+		@Override
+		public Set<GoalType> getGoals()
+		{
+			Set<GoalType> goals = EnumSet.noneOf(GoalType.class);
+			if (config.goalKills())
+			{
+				goals.add(GoalType.KILLS);
+			}
+			if (config.goalUnique())
+			{
+				goals.add(GoalType.UNIQUE);
+			}
+			if (config.goalGp())
+			{
+				goals.add(GoalType.GP);
+			}
+			if (config.goalTime())
+			{
+				goals.add(GoalType.TIME);
+			}
+			return goals;
+		}
+
+		@Override
+		public void setGoal(GoalType goal, boolean on)
+		{
+			String key = goal == GoalType.KILLS ? "goalKills" : goal == GoalType.UNIQUE ? "goalUnique"
+				: goal == GoalType.GP ? "goalGp" : "goalTime";
+			configManager.setConfiguration(BossTaskRollerConfig.GROUP, key, on);
 		}
 
 		@Override

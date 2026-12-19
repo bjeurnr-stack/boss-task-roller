@@ -20,6 +20,11 @@ interface TaskStore
 
 	void saveExcluded(Set<String> ids);
 
+	/** Kinds of goals that can be rolled. */
+	Set<GoalType> getGoals();
+
+	void setGoal(GoalType goal, boolean on);
+
 	TaskSize getSize();
 
 	void setSize(TaskSize size);

@@ -1,5 +1,6 @@
 package com.bosstaskroller;
 
+import java.util.EnumSet;
 import java.util.HashSet;
 import java.util.Set;
 import lombok.Getter;
@@ -13,9 +14,23 @@ class FakeStore implements TaskStore
 	private String state;
 	private Set<String> excluded;
 	private TaskSize size = TaskSize.NORMAL;
+	private Set<GoalType> goals = EnumSet.of(GoalType.KILLS);
 	// The wrong way round on purpose
 	private int customMin = 50;
 	private int customMax = 5;
+
+	@Override
+	public void setGoal(GoalType goal, boolean on)
+	{
+		if (on)
+		{
+			goals.add(goal);
+		}
+		else
+		{
+			goals.remove(goal);
+		}
+	}
 
 	@Override
 	public String loadState()

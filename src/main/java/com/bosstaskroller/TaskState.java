@@ -4,11 +4,16 @@ import java.util.ArrayList;
 import java.util.List;
 import lombok.Data;
 
-/** Everything saved per account. */
+/** Everything saved per account. New fields need to work when missing, as old saves don't have them. */
 @Data
 class TaskState
 {
 	private Task current;
 	/** Newest first. */
 	private List<Task> finished = new ArrayList<>();
+	private Bingo bingo;
+	/** This player's copy of the group's task. */
+	private Task group;
+	/** Same for everyone in the group. */
+	private String groupId;
 }

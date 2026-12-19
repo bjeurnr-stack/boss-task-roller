@@ -3,6 +3,7 @@ package com.bosstaskroller;
 import net.runelite.client.config.Config;
 import net.runelite.client.config.ConfigGroup;
 import net.runelite.client.config.ConfigItem;
+import net.runelite.client.config.ConfigSection;
 import net.runelite.client.config.Notification;
 import net.runelite.client.config.Range;
 
@@ -11,6 +12,61 @@ public interface BossTaskRollerConfig extends Config
 {
 	String GROUP = "boss-task-roller";
 	String TASK_SIZE = "taskSize";
+
+	@ConfigSection(
+		name = "Kinds of goals",
+		description = "What a task can ask for",
+		position = 10
+	)
+	String GOALS = "goals";
+
+	@ConfigItem(
+		keyName = "goalKills",
+		name = "Kills",
+		description = "Kill a boss a number of times",
+		position = 11,
+		section = GOALS
+	)
+	default boolean goalKills()
+	{
+		return true;
+	}
+
+	@ConfigItem(
+		keyName = "goalUnique",
+		name = "Drops",
+		description = "Get any unique drop from a boss",
+		position = 12,
+		section = GOALS
+	)
+	default boolean goalUnique()
+	{
+		return true;
+	}
+
+	@ConfigItem(
+		keyName = "goalGp",
+		name = "Loot value",
+		description = "Make an amount of gp from a boss",
+		position = 13,
+		section = GOALS
+	)
+	default boolean goalGp()
+	{
+		return true;
+	}
+
+	@ConfigItem(
+		keyName = "goalTime",
+		name = "Time",
+		description = "Get as many kills as you can before the time is up",
+		position = 14,
+		section = GOALS
+	)
+	default boolean goalTime()
+	{
+		return true;
+	}
 
 	@ConfigItem(
 		keyName = TASK_SIZE,
@@ -61,7 +117,7 @@ public interface BossTaskRollerConfig extends Config
 	@ConfigItem(
 		keyName = "notifyDone",
 		name = "Notify when done",
-		description = "Send a notification when you reach the number of kills",
+		description = "Send a notification when you reach a goal, or finish a bingo square or line",
 		position = 5
 	)
 	default Notification notifyDone()

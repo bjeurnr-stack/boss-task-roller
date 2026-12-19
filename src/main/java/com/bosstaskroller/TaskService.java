@@ -4,14 +4,18 @@ import com.google.gson.Gson;
 import com.google.gson.JsonSyntaxException;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.EnumSet;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Random;
 import java.util.Set;
+import java.util.function.Consumer;
+import java.util.function.Predicate;
 import java.util.stream.Collectors;
 import javax.annotation.Nullable;
+import lombok.Setter;
 import lombok.extern.slf4j.Slf4j;
 
 /** The rules of the roller. Not thread safe: use it on the Swing thread only. */
@@ -27,6 +31,9 @@ class TaskService
 	private final Random random;
 	private final Set<String> excluded = new HashSet<>();
 	private TaskState state = new TaskState();
+	/** Told about goals that were reached by playing, not with the buttons. */
+	@Setter
+	private Consumer<String> onReached = s -> { };
 
 	TaskService(List<Boss> list, Gson gson, TaskStore store, Random random)
 	{
@@ -61,11 +68,22 @@ class TaskService
 			}
 		}
 		state = loaded == null ? new TaskState() : loaded;
-		if (state.getCurrent() != null && !bosses.containsKey(state.getCurrent().getBossId()))
+		if (!isKnown(state.getCurrent()))
 		{
 			state.setCurrent(null);
 		}
-		state.getFinished().removeIf(t -> !bosses.containsKey(t.getBossId()));
+		if (!isKnown(state.getGroup()))
+		{
+			state.setGroup(null);
+			state.setGroupId(null);
+		}
+		if (state.getBingo() != null && !state.getBingo().getCells().stream().allMatch(this::isKnown))
+		{
+			state.setBingo(null);
+		}
+		state.getFinished().removeIf(t -> !isKnown(t));
+		// A clock never runs on from an earlier session
+		activeTasks().forEach(t -> t.setRunning(false));
 
 		excluded.clear();
 		Set<String> saved = store.loadExcluded();
@@ -78,6 +96,11 @@ class TaskService
 			// Whole raids are in the roll already
 			bosses.values().stream().filter(b -> b.getGroup() == BossGroup.ROOM).forEach(b -> excluded.add(b.getId()));
 		}
+	}
+
+	private boolean isKnown(@Nullable Task t)
+	{
+		return t != null && t.getGoal() != null && bosses.containsKey(t.getBossId());
 	}
 
 	TaskStore getStore()
@@ -93,6 +116,42 @@ class TaskService
 	Boss boss(Task t)
 	{
 		return bosses.get(t.getBossId());
+	}
+
+	@Nullable
+	Boss findBoss(String id)
+	{
+		return bosses.get(id);
+	}
+
+	String describe(Task t)
+	{
+		return boss(t).describe(t.getGoal(), t.getAmount());
+	}
+
+	@Nullable
+	Bingo getBingo()
+	{
+		return state.getBingo();
+	}
+
+	@Nullable
+	Task getGroup()
+	{
+		return state.getGroup();
+	}
+
+	@Nullable
+	String getGroupId()
+	{
+		return state.getGroupId();
+	}
+
+	void setGroup(@Nullable String id, @Nullable Task t)
+	{
+		state.setGroupId(id);
+		state.setGroup(t);
+		save();
 	}
 
 	@Nullable
@@ -127,36 +186,128 @@ class TaskService
 		store.saveExcluded(excluded);
 	}
 
-	List<Boss> getPool()
-	{
-		return bosses.values().stream().filter(this::isIncluded).collect(Collectors.toList());
-	}
-
 	/** Replaces the current task. Returns null when nothing can be rolled. */
 	@Nullable
 	Task roll()
 	{
-		List<Boss> pool = getPool();
-		if (pool.isEmpty() || !store.isReady())
+		Task t = createTask(state.getCurrent());
+		if (t != null)
 		{
-			return null;
+			state.setCurrent(t);
+			save();
 		}
-		Task old = state.getCurrent();
+		return t;
+	}
+
+	/** Makes a task without saving it, with another boss than the old one if possible. */
+	@Nullable
+	Task createTask(@Nullable Task old)
+	{
+		List<Boss> pool = getPool();
 		if (old != null && pool.size() > 1)
 		{
 			pool.removeIf(b -> b.getId().equals(old.getBossId()));
 		}
-		Boss b = pool.get(random.nextInt(pool.size()));
+		return pool.isEmpty() || !store.isReady() ? null
+			: createTask(pool.get(random.nextInt(pool.size())), store.getGoals());
+	}
+
+	private Task createTask(Boss b, Set<GoalType> goals)
+	{
+		List<GoalType> options = goals.stream().filter(b::supports).collect(Collectors.toList());
 		Task t = new Task();
 		t.setBossId(b.getId());
-		t.setAmount(rollAmount(b));
+		t.setGoal(options.isEmpty() ? GoalType.KILLS : options.get(random.nextInt(options.size())));
+		t.setAmount(rollAmount(b, t.getGoal()));
 		t.setRolledAt(System.currentTimeMillis());
-		state.setCurrent(t);
-		save();
 		return t;
 	}
 
-	int rollAmount(Boss b)
+	/** Bosses that can be rolled: switched on, and suited to at least one chosen kind of goal. */
+	List<Boss> getPool()
+	{
+		Set<GoalType> goals = store.getGoals();
+		return bosses.values().stream()
+			.filter(b -> isIncluded(b) && goals.stream().anyMatch(b::supports))
+			.collect(Collectors.toList());
+	}
+
+	/** Makes a new card. Each boss is used once, unless there are too few. */
+	boolean rollBingo(int size)
+	{
+		// Time goals have a clock to start, which doesn't work for many at once
+		Set<GoalType> goals = EnumSet.noneOf(GoalType.class);
+		goals.addAll(store.getGoals());
+		goals.remove(GoalType.TIME);
+		if (goals.isEmpty())
+		{
+			goals.add(GoalType.KILLS);
+		}
+		List<Boss> pool = bosses.values().stream()
+			.filter(b -> isIncluded(b) && goals.stream().anyMatch(b::supports)).collect(Collectors.toList());
+		if (pool.isEmpty() || !store.isReady())
+		{
+			return false;
+		}
+		Bingo bingo = new Bingo();
+		bingo.setSize(size);
+		bingo.setStartedAt(System.currentTimeMillis());
+		Collections.shuffle(pool, random);
+		for (int i = 0; i < size * size; i++)
+		{
+			bingo.getCells().add(createTask(pool.get(i % pool.size()), goals));
+		}
+		state.setBingo(bingo);
+		save();
+		return true;
+	}
+
+	void clearBingo()
+	{
+		state.setBingo(null);
+		save();
+	}
+
+	int rollAmount(Boss b, GoalType goal)
+	{
+		switch (goal)
+		{
+			case UNIQUE:
+				return 1;
+			case GP:
+				return round((long) rollKills(b) * b.getGpPerKill());
+			case TIME:
+				return rollMinutes();
+			default:
+				return rollKills(b);
+		}
+	}
+
+	/** To two digits, and at least 100K, so goals read well: 1.3M rather than 1,287,000. */
+	private static int round(long gp)
+	{
+		long step = 10_000;
+		while (gp / step >= 100)
+		{
+			step *= 10;
+		}
+		return (int) Math.min(2_000_000_000, Math.max(100_000, (gp + step / 2) / step * step));
+	}
+
+	private int rollMinutes()
+	{
+		switch (store.getSize())
+		{
+			case QUICK:
+				return between(15, 30, 5);
+			case GRIND:
+				return between(90, 180, 30);
+			default:
+				return between(30, 60, 15);
+		}
+	}
+
+	private int rollKills(Boss b)
 	{
 		switch (store.getSize())
 		{
@@ -178,36 +329,70 @@ class TaskService
 		return lo + random.nextInt((hi - lo) / step + 1) * step;
 	}
 
-	void adjust(int delta)
+	void adjust(Task t, int delta)
+	{
+		t.adjust(delta);
+		save();
+	}
+
+	void setRunning(Task t, boolean on)
+	{
+		t.setRunning(on && !t.isComplete());
+		save();
+	}
+
+	/** Moves the current task to the log. */
+	void finish()
 	{
 		if (state.getCurrent() != null)
 		{
-			state.getCurrent().adjust(delta);
+			log(state.getCurrent());
+			state.setCurrent(null);
 			save();
 		}
 	}
 
-	void finish()
+	/** Moves this player's copy of the group task to the log. */
+	void finishGroup()
 	{
-		Task t = state.getCurrent();
-		if (t == null)
+		if (state.getGroup() != null)
 		{
-			return;
+			log(state.getGroup());
+			state.setGroup(null);
+			state.setGroupId(null);
+			save();
 		}
+	}
+
+	private void log(Task t)
+	{
+		t.setRunning(false);
 		t.setFinishedAt(System.currentTimeMillis());
 		state.getFinished().add(0, t);
 		while (state.getFinished().size() > MAX_FINISHED)
 		{
 			state.getFinished().remove(MAX_FINISHED);
 		}
-		state.setCurrent(null);
-		save();
+	}
+
+	/** Most kills in an earlier time goal of the same length, or 0. */
+	int getBest(Task t)
+	{
+		return state.getFinished().stream()
+			.filter(f -> f != t && f.getGoal() == GoalType.TIME && f.isComplete()
+				&& f.getBossId().equals(t.getBossId()) && f.getAmount() == t.getAmount())
+			.mapToInt(Task::getKills).max().orElse(0);
+	}
+
+	boolean canUndoFinish()
+	{
+		return state.getCurrent() == null && !state.getFinished().isEmpty() && !state.getFinished().get(0).isGroup();
 	}
 
 	/** Puts the last finished task back, if there is no current task to lose. */
 	void undoFinish()
 	{
-		if (state.getCurrent() == null && !state.getFinished().isEmpty())
+		if (canUndoFinish())
 		{
 			state.setCurrent(state.getFinished().remove(0));
 			save();
@@ -220,41 +405,129 @@ class TaskService
 			&& (b.getLevel() > 0 ? b.getLevel() == level : !variantLevels.contains(level));
 	}
 
-	/**
-	 * Adds loot to the current task. Event names start with "event/".
-	 * Returns true if the loot was for the current task.
-	 */
+	/** Tasks that can still make progress. */
+	private List<Task> activeTasks()
+	{
+		List<Task> list = new ArrayList<>();
+		if (state.getCurrent() != null)
+		{
+			list.add(state.getCurrent());
+		}
+		if (state.getGroup() != null)
+		{
+			list.add(state.getGroup());
+		}
+		if (state.getBingo() != null)
+		{
+			state.getBingo().getCells().stream().filter(t -> !t.isComplete()).forEach(list::add);
+		}
+		return list;
+	}
+
+	/** Runs an event on every active task and reports the goals it reached. Returns true if any used it. */
+	private boolean update(Predicate<Task> event)
+	{
+		Bingo bingo = state.getBingo();
+		int lines = bingo == null ? 0 : bingo.getLines();
+		boolean changed = false;
+		for (Task t : activeTasks())
+		{
+			boolean was = t.isComplete();
+			if (!event.test(t))
+			{
+				continue;
+			}
+			changed = true;
+			if (!was && t.isComplete())
+			{
+				boolean cell = t != state.getCurrent() && t != state.getGroup();
+				onReached.accept((cell ? "Bingo square done: " : t.isGroup() ? "Group task done: " : "Boss task done: ") + describe(t));
+			}
+		}
+		if (bingo != null && bingo.getLines() > lines)
+		{
+			onReached.accept(bingo.isComplete() ? "Bingo! Your whole card is done." : "Bingo! You finished a line.");
+		}
+		return changed;
+	}
+
+	/** Adds loot to the tasks it belongs to. Event names start with "event/". */
 	boolean onLoot(String source, int level, int kills, List<Drop> items)
 	{
-		Task t = state.getCurrent();
-		if (t == null || !matchesLoot(boss(t), source, level))
+		boolean used = update(t ->
 		{
-			return false;
-		}
-		if (boss(t).isCountLoot())
+			Boss b = boss(t);
+			if (!t.isCounting() || !matchesLoot(b, source, level))
+			{
+				return false;
+			}
+			if (b.isCountLoot())
+			{
+				t.setLootKills(t.getLootKills() + Math.max(1, kills));
+			}
+			for (Drop d : items)
+			{
+				t.addDrop(d);
+				if (t.getGoal() == GoalType.UNIQUE && t.getUnique() == null && b.isUnique(d.getName()))
+				{
+					t.setUnique(d.getName());
+				}
+			}
+			return true;
+		});
+		if (used)
 		{
-			t.setLootKills(t.getLootKills() + Math.max(1, kills));
+			save();
 		}
-		items.forEach(t::addDrop);
-		save();
-		return true;
+		return used;
 	}
 
-	/** Returns true if the kill was for the current task. */
 	boolean onKillCount(KillCountMessage m)
 	{
-		Task t = state.getCurrent();
-		if (t == null || !boss(t).getKc().contains(m.getBoss()) || t.getLastKc() == m.getCount())
+		boolean used = update(t ->
 		{
-			return false;
+			if (!t.isCounting() || !boss(t).getKc().contains(m.getBoss()) || t.getLastKc() == m.getCount())
+			{
+				return false;
+			}
+			t.setLastKc(m.getCount());
+			t.setKcKills(t.getKcKills() + 1);
+			return true;
+		});
+		if (used)
+		{
+			save();
 		}
-		t.setLastKc(m.getCount());
-		t.setKcKills(t.getKcKills() + 1);
-		save();
-		return true;
+		return used;
 	}
 
-	private void save()
+	/** Moves running clocks on. Saves once a minute and at the end, not on every tick. */
+	boolean onTime(long millis)
+	{
+		boolean[] save = {false};
+		boolean used = update(t ->
+		{
+			if (!t.isRunning())
+			{
+				return false;
+			}
+			long before = t.getElapsed();
+			t.setElapsed(before + millis);
+			if (t.isComplete())
+			{
+				t.setRunning(false);
+			}
+			save[0] |= t.isComplete() || before / Task.MINUTE != t.getElapsed() / Task.MINUTE;
+			return true;
+		});
+		if (save[0])
+		{
+			save();
+		}
+		return used;
+	}
+
+	void save()
 	{
 		store.saveState(gson.toJson(state));
 	}

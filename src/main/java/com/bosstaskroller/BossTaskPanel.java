@@ -2,13 +2,10 @@ package com.bosstaskroller;
 
 import java.awt.BorderLayout;
 import java.awt.Color;
-import java.awt.Cursor;
 import java.awt.Dimension;
 import java.awt.GridLayout;
-import java.awt.Image;
-import java.awt.image.BufferedImage;
 import java.text.DateFormat;
-import java.util.Comparator;
+import java.util.ArrayList;
 import java.util.Date;
 import java.util.EnumMap;
 import java.util.LinkedHashMap;
@@ -22,10 +19,8 @@ import javax.swing.ImageIcon;
 import javax.swing.JButton;
 import javax.swing.JCheckBox;
 import javax.swing.JComboBox;
-import javax.swing.JComponent;
 import javax.swing.JLabel;
 import javax.swing.JPanel;
-import javax.swing.JProgressBar;
 import javax.swing.SwingConstants;
 import javax.swing.SwingWorker;
 import javax.swing.Timer;
@@ -35,142 +30,137 @@ import net.runelite.client.ui.ColorScheme;
 import net.runelite.client.ui.FontManager;
 import net.runelite.client.ui.PluginPanel;
 import net.runelite.client.ui.components.IconTextField;
-import net.runelite.client.ui.components.materialtabs.MaterialTab;
-import net.runelite.client.ui.components.materialtabs.MaterialTabGroup;
-import net.runelite.client.util.ImageUtil;
-import net.runelite.client.util.LinkBrowser;
 import net.runelite.client.util.QuantityFormatter;
 
 class BossTaskPanel extends PluginPanel
 {
-	private static final Color PAPER = new Color(0xDCC898);
-	private static final Color BROWN = new Color(0x33210F);
-	private static final Color RED = new Color(0x8D1410);
-	private static final Color YELLOW = new Color(0xFFE81A);
 	private static final int SPIN_FRAMES = 17;
-	private static final int DROPS_PER_ROW = 5;
 
 	private final TaskService service;
-	private final BiConsumer<JLabel, Drop> itemIcons;
 	private final Runnable onChange;
 	private final Random random = new Random();
 
-	private final JLabel picture = new JLabel("", SwingConstants.CENTER);
-	private final JLabel title = new JLabel("", SwingConstants.CENTER);
-	private final JLabel where = new JLabel("", SwingConstants.CENTER);
-	private final JProgressBar bar = new JProgressBar();
-	private final JPanel controls = new JPanel(new GridLayout(1, 3, 4, 0));
-	private final JButton less = button("-1", "Remove a kill");
-	private final JButton more = button("+1", "Add a kill");
-	private final JButton finish = button("Finish", "Move this task to the log");
-	private final JButton wiki = button("Wiki guide", "Open this boss on the wiki");
-	private final JButton roll = button("Roll a task", null);
-	private final JLabel note = text("");
-	private final JPanel drops = new JPanel(new BorderLayout(0, 6));
+	private final List<JButton> tabButtons = new ArrayList<>();
+	private final List<JPanel> tabs = new ArrayList<>();
+	private int tab;
 
-	private final JLabel poolCount = text("");
+	private final TaskView view;
+	private final JButton roll = Ui.mainButton("");
+	private final JLabel note = Ui.text("");
+	private final BingoPanel bingo;
+	private final GroupPanel group;
+
+	private final JLabel poolCount = Ui.text("");
 	private final JComboBox<TaskSize> size = new JComboBox<>(TaskSize.values());
+	private final Map<GoalType, JCheckBox> goalChecks = new EnumMap<>(GoalType.class);
 	private final Map<Boss, JCheckBox> checks = new LinkedHashMap<>();
 	private final Map<Boss, JPanel> rows = new LinkedHashMap<>();
 	private final Map<BossGroup, JCheckBox> groupChecks = new EnumMap<>(BossGroup.class);
 
-	private final JPanel log = column(8);
+	private final JPanel log = Ui.column(8);
 
-	private final MaterialTabGroup tabs;
 	private Timer spin;
 	private boolean confirmDrop;
 
-	BossTaskPanel(TaskService service, BiConsumer<JLabel, Drop> itemIcons, Runnable onChange)
+	BossTaskPanel(TaskService service, GroupService groupService, BiConsumer<JLabel, Drop> itemIcons, Runnable onChange)
 	{
 		this.service = service;
-		this.itemIcons = itemIcons;
 		this.onChange = onChange;
-
-		setLayout(new BorderLayout(0, 8));
+		setLayout(new RowLayout(8));
 		setBackground(ColorScheme.DARK_GRAY_COLOR);
 
-		JPanel display = new JPanel(new BorderLayout());
-		display.setOpaque(false);
-		tabs = new MaterialTabGroup(display);
-		tabs.addTab(new MaterialTab("Task", tabs, buildTaskTab()));
-		tabs.addTab(new MaterialTab("Bosses", tabs, buildBossTab()));
-		tabs.addTab(new MaterialTab("Log", tabs, log));
-		showTab(0);
-		add(tabs, BorderLayout.NORTH);
-		add(display, BorderLayout.CENTER);
-
-		refreshAll();
-	}
-
-	void showTab(int index)
-	{
-		tabs.select(tabs.getTab(index));
-	}
-
-	// ---------- building
-
-	private JPanel buildTaskTab()
-	{
-		JPanel card = column(4);
-		card.setOpaque(true);
-		card.setBackground(PAPER);
-		card.setBorder(BorderFactory.createCompoundBorder(
-			BorderFactory.createLineBorder(new Color(0x5F5140), 2), BorderFactory.createEmptyBorder(8, 2, 8, 2)));
-		picture.setPreferredSize(new Dimension(0, 150));
-		title.setFont(FontManager.getRunescapeBoldFont());
-		title.setForeground(RED);
-		where.setFont(FontManager.getRunescapeSmallFont());
-		where.setForeground(BROWN);
-		card.add(picture);
-		card.add(title);
-		card.add(where);
-
-		bar.setStringPainted(true);
-		bar.setFont(FontManager.getRunescapeSmallFont());
-		bar.setPreferredSize(new Dimension(0, 20));
-		bar.setBackground(ColorScheme.DARKER_GRAY_COLOR);
-
-		controls.setOpaque(false);
-		controls.add(less);
-		controls.add(more);
-		controls.add(finish);
-		less.addActionListener(e -> adjust(-1));
-		more.addActionListener(e -> adjust(1));
-		finish.addActionListener(e ->
+		view = new TaskView(service, itemIcons, () ->
+		{
+			confirmDrop = false;
+			refreshTasks();
+		}, () ->
 		{
 			confirmDrop = false;
 			service.finish();
 			refreshAll();
 		});
-		wiki.addActionListener(e -> LinkBrowser.browse("https://oldschool.runescape.wiki/?search="
-			+ service.boss(service.getCurrent()).getName()
-			.replaceAll(" \\(awakened\\)| spawns$| chests$|: (Challenge|Hard|Expert) Mode", "").replace(" ", "+")));
+		bingo = new BingoPanel(service, itemIcons, this::refreshTasks);
+		group = new GroupPanel(service, groupService, itemIcons, this::refreshAll);
 
-		roll.setFont(FontManager.getRunescapeBoldFont());
-		roll.setBackground(RED);
-		roll.setForeground(YELLOW);
-		roll.setPreferredSize(new Dimension(0, 40));
+		JPanel task = Ui.column(6);
 		roll.addActionListener(e -> roll());
+		task.add(view.getTop());
+		task.add(roll);
+		task.add(note);
+		task.add(view.getBottom());
 
-		drops.setOpaque(false);
-
-		JPanel tab = column(6);
-		tab.add(card);
-		tab.add(bar);
-		tab.add(controls);
-		tab.add(roll);
-		tab.add(note);
-		tab.add(drops);
-		tab.add(wiki);
-		return tab;
+		JPanel bar = new JPanel(new GridLayout(1, 0, 1, 0));
+		bar.setOpaque(false);
+		add(bar);
+		addTab(bar, "Task", task);
+		addTab(bar, "Bingo", bingo);
+		addTab(bar, "Group", group);
+		addTab(bar, "Setup", buildSetup());
+		addTab(bar, "Log", log);
+		showTab(0);
+		refreshAll();
 	}
 
-	private JPanel buildBossTab()
+	private void addTab(JPanel bar, String name, JPanel content)
 	{
-		JPanel tab = column(6);
+		int index = tabs.size();
+		JButton b = Ui.button(name, null);
+		b.setFont(FontManager.getRunescapeSmallFont());
+		b.setPreferredSize(new Dimension(0, 26));
+		b.addActionListener(e -> showTab(index));
+		tabButtons.add(b);
+		tabs.add(content);
+		bar.add(b);
+		add(content);
+	}
+
+	void showTab(int index)
+	{
+		tab = index;
+		for (int i = 0; i < tabs.size(); i++)
+		{
+			tabs.get(i).setVisible(i == index);
+		}
+		paintTabs();
+		revalidate();
+		repaint();
+	}
+
+	private void paintTabs()
+	{
+		for (int i = 0; i < tabs.size(); i++)
+		{
+			boolean wants = tabs.get(i) == group && group.hasOffer();
+			tabButtons.get(i).setBackground(i == tab ? Ui.PAPER : ColorScheme.DARKER_GRAY_COLOR);
+			tabButtons.get(i).setForeground(i == tab ? Ui.BROWN : wants ? Ui.YELLOW : ColorScheme.LIGHT_GRAY_COLOR);
+		}
+	}
+
+	private JPanel buildSetup()
+	{
+		JPanel setup = Ui.column(6);
+		setup.add(Ui.heading("Kinds of goals"));
+		JPanel goals = new JPanel(new GridLayout(2, 2));
+		goals.setOpaque(false);
+		for (GoalType g : GoalType.values())
+		{
+			JCheckBox c = new JCheckBox(g.getTitle());
+			c.setFont(FontManager.getRunescapeSmallFont());
+			c.setOpaque(false);
+			c.setToolTipText(g.getHelp());
+			c.addActionListener(e ->
+			{
+				service.getStore().setGoal(g, c.isSelected());
+				refreshAll();
+			});
+			goalChecks.put(g, c);
+			goals.add(c);
+		}
+		setup.add(goals);
+
 		JPanel sizeRow = new JPanel(new BorderLayout(8, 0));
 		sizeRow.setOpaque(false);
-		sizeRow.add(new JLabel("Task size"), BorderLayout.WEST);
+		sizeRow.add(Ui.heading("Task size"), BorderLayout.WEST);
 		sizeRow.add(size, BorderLayout.CENTER);
 		size.setToolTipText("Set the Custom range in the plugin's settings");
 		size.addActionListener(e ->
@@ -180,7 +170,7 @@ class BossTaskPanel extends PluginPanel
 				service.getStore().setSize((TaskSize) size.getSelectedItem());
 			}
 		});
-		tab.add(sizeRow);
+		setup.add(sizeRow);
 
 		IconTextField search = new IconTextField();
 		search.setIcon(IconTextField.Icon.SEARCH);
@@ -207,8 +197,8 @@ class BossTaskPanel extends PluginPanel
 				filter(search.getText());
 			}
 		});
-		tab.add(search);
-		tab.add(poolCount);
+		setup.add(search);
+		setup.add(poolCount);
 
 		Map<Boss, JLabel> icons = new LinkedHashMap<>();
 		for (BossGroup g : BossGroup.values())
@@ -216,12 +206,12 @@ class BossTaskPanel extends PluginPanel
 			List<Boss> members = service.getBosses().stream().filter(b -> b.getGroup() == g).collect(Collectors.toList());
 			JCheckBox all = new JCheckBox();
 			all.setFont(FontManager.getRunescapeBoldFont());
-			all.setForeground(PAPER);
+			all.setForeground(Ui.PAPER);
 			all.setOpaque(false);
 			all.setToolTipText("Turn the whole group on or off");
 			all.addActionListener(e -> include(members, all.isSelected()));
 			groupChecks.put(g, all);
-			tab.add(all);
+			setup.add(all);
 			for (Boss b : members)
 			{
 				JCheckBox check = new JCheckBox(b.getName());
@@ -241,11 +231,11 @@ class BossTaskPanel extends PluginPanel
 				row.add(icon, BorderLayout.WEST);
 				row.add(check, BorderLayout.CENTER);
 				rows.put(b, row);
-				tab.add(row);
+				setup.add(row);
 			}
 		}
 		loadIcons(icons);
-		return tab;
+		return setup;
 	}
 
 	/** Reads the small pictures in the background, so opening RuneLite doesn't wait for them. */
@@ -258,7 +248,7 @@ class BossTaskPanel extends PluginPanel
 			{
 				icons.forEach((b, label) ->
 				{
-					ImageIcon icon = smallIcon(b);
+					ImageIcon icon = Ui.icon(b, 36);
 					publish(() -> label.setIcon(icon));
 				});
 				return null;
@@ -289,27 +279,19 @@ class BossTaskPanel extends PluginPanel
 		}
 	}
 
-	private void adjust(int delta)
-	{
-		confirmDrop = false;
-		service.adjust(delta);
-		refreshTask();
-	}
-
 	private void include(List<Boss> list, boolean on)
 	{
 		service.setIncluded(list, on);
-		refreshPool();
-		refreshTask();
+		refreshAll();
 	}
 
 	private void roll()
 	{
 		Task old = service.getCurrent();
-		if (old != null && old.getDone() > 0 && !old.isComplete() && !confirmDrop)
+		if (old != null && old.isStarted() && !old.isComplete() && !confirmDrop)
 		{
 			confirmDrop = true;
-			refreshTask();
+			refreshTasks();
 			return;
 		}
 		confirmDrop = false;
@@ -335,11 +317,10 @@ class BossTaskPanel extends PluginPanel
 				return;
 			}
 			Boss b = pool.get(random.nextInt(pool.size()));
-			picture.setIcon(new ImageIcon(image(b)));
-			title.setText(centered(b.getName()));
+			view.showBoss(b, b.getName());
 			spin.setDelay(50 + (int) (Math.pow(frame[0]++ / 16.0, 3) * 260));
 		});
-		refreshTask();
+		refreshTasks();
 		spin.start();
 	}
 
@@ -356,132 +337,75 @@ class BossTaskPanel extends PluginPanel
 
 	void refreshAll()
 	{
-		refreshSize();
-		refreshPool();
-		refreshTask();
+		refreshSetup();
+		refreshTasks();
 		refreshLog();
 	}
 
-	void refreshSize()
+	void refreshSetup()
 	{
 		size.setSelectedItem(service.getStore().getSize());
-	}
-
-	private void refreshPool()
-	{
-		List<Boss> pool = service.getPool();
-		poolCount.setText(pool.size() + " of " + checks.size() + " in the roll");
+		goalChecks.forEach((g, c) -> c.setSelected(service.getStore().getGoals().contains(g)));
+		poolCount.setText(service.getPool().size() + " of " + checks.size() + " in the roll");
 		checks.forEach((b, c) -> c.setSelected(service.isIncluded(b)));
 		groupChecks.forEach((g, c) ->
 		{
 			long all = checks.keySet().stream().filter(b -> b.getGroup() == g).count();
-			long on = pool.stream().filter(b -> b.getGroup() == g).count();
+			long on = checks.keySet().stream().filter(b -> b.getGroup() == g && service.isIncluded(b)).count();
 			c.setSelected(on > 0);
 			c.setText(g.getTitle() + " " + on + "/" + all);
 		});
 	}
 
-	void refreshTask()
+	/** Updates everything that changes while playing. */
+	void refreshTasks()
 	{
 		onChange.run();
-		boolean rolling = isRolling();
-		boolean ready = service.getStore().isReady();
-		boolean empty = service.getPool().isEmpty();
-		Task t = service.getCurrent();
-		boolean show = t != null && !rolling;
-
-		for (JComponent c : new JComponent[]{bar, controls, wiki, drops})
-		{
-			c.setVisible(show);
-		}
-		roll.setEnabled(ready && !empty && !rolling);
-		roll.setText(rolling ? "Rolling..." : confirmDrop ? "Drop it and roll"
-			: t == null ? "Roll a task" : t.isComplete() ? "Finish and roll next" : "Roll another task");
-		String n = !ready ? "Log in to roll. Each account has its own task."
-			: empty ? "Every boss is switched off. Turn some on in the Bosses tab."
-			: confirmDrop ? "You have progress on this task. Click again to drop it."
-			: show && t.isComplete() ? "Task done!"
-			: show && !service.boss(t).isTracked() ? "This one can't be counted automatically. Use +1 after each kill." : "";
-		note.setText(wrapped(n));
-		note.setVisible(!n.isEmpty());
-
-		if (rolling)
-		{
-			where.setText(" ");
-		}
-		else if (t == null)
-		{
-			picture.setIcon(new ImageIcon(image(service.getBosses().stream()
-				.filter(b -> b.getId().equals("duke-sucellus")).findFirst().orElse(service.getBosses().get(0)))));
-			title.setText(centered("What are you killing today?"));
-			where.setText(" ");
-		}
-		else
-		{
-			Boss b = service.boss(t);
-			picture.setIcon(new ImageIcon(image(b)));
-			title.setText(centered(b.describe(t.getAmount())));
-			where.setText(b.getWhere());
-			bar.setMaximum(t.getAmount());
-			bar.setValue(t.getDone());
-			bar.setString(t.getDone() + " / " + t.getAmount());
-			bar.setForeground(t.isComplete() ? ColorScheme.PROGRESS_COMPLETE_COLOR : new Color(0xB03A2E));
-			less.setEnabled(t.getDone() > 0);
-			more.setEnabled(!t.isComplete());
-			showDrops(t, b);
-		}
+		refreshTask();
+		bingo.refresh();
+		group.refresh();
+		paintTabs();
 		revalidate();
 		repaint();
 	}
 
-	private void showDrops(Task t, Boss b)
+	private void refreshTask()
 	{
-		drops.removeAll();
-		JLabel head = new JLabel("Drops on this task");
-		head.setFont(FontManager.getRunescapeBoldFont());
-		head.setForeground(PAPER);
-		JPanel top = new JPanel(new BorderLayout());
-		top.setOpaque(false);
-		top.add(head, BorderLayout.WEST);
-		drops.add(top, BorderLayout.NORTH);
+		boolean rolling = isRolling();
+		boolean ready = service.getStore().isReady();
+		boolean empty = service.getPool().isEmpty();
+		Task t = rolling ? null : service.getCurrent();
 
-		if (t.getDrops().isEmpty())
-		{
-			drops.add(text(wrapped(b.getGroup() == BossGroup.ROOM
-				? "Raid bosses have no loot of their own."
-				: b.getLoot().isEmpty() ? "RuneLite doesn't track loot for this one."
-				: "No drops yet.")), BorderLayout.CENTER);
-			return;
-		}
-		JLabel value = text(gp(t.getTotalValue()) + " gp");
-		value.setForeground(YELLOW);
-		value.setToolTipText(QuantityFormatter.formatNumber(t.getTotalValue()) + " gp");
-		top.add(value, BorderLayout.EAST);
+		roll.setEnabled(ready && !empty && !rolling);
+		roll.setText(rolling ? "Rolling..." : confirmDrop ? "Drop it and roll"
+			: t == null ? "Roll a task" : t.isComplete() ? "Finish and roll next" : "Roll another task");
+		String n = !ready ? "Log in to roll. Each account has its own task."
+			: empty ? "Nothing to roll. Turn on some bosses and goals in the Setup tab."
+			: confirmDrop ? "You have progress on this task. Click again to drop it."
+			: t == null ? ""
+			: t.getGoal() == GoalType.TIME ? timeNote(t)
+			: t.isComplete() ? "Task done!"
+			: !service.boss(t).isTracked() ? "This one can't be counted automatically. Use +1 after each kill." : "";
+		note.setText(Ui.wrapped(n));
+		note.setVisible(!n.isEmpty());
 
-		JPanel grid = new JPanel(new GridLayout(0, DROPS_PER_ROW, 1, 1));
-		grid.setOpaque(false);
-		List<Drop> sorted = byValue(t);
-		sorted.forEach(d -> grid.add(slot(d)));
-		for (int i = sorted.size(); i % DROPS_PER_ROW != 0; i++)
+		if (t != null)
 		{
-			grid.add(slot(null));
+			view.showTask(t);
 		}
-		drops.add(grid, BorderLayout.CENTER);
+		else if (!rolling)
+		{
+			view.showBoss(service.findBoss("duke-sucellus"), "What are you killing today?");
+		}
 	}
 
-	private JLabel slot(Drop d)
+	private String timeNote(Task t)
 	{
-		JLabel l = new JLabel("", SwingConstants.CENTER);
-		l.setOpaque(true);
-		l.setBackground(ColorScheme.DARKER_GRAY_COLOR);
-		l.setPreferredSize(new Dimension(40, 40));
-		if (d != null)
-		{
-			l.setToolTipText("<html>" + d.getName() + " x " + QuantityFormatter.formatNumber(d.getQuantity())
-				+ "<br>" + (d.getValue() > 0 ? QuantityFormatter.formatNumber(d.getValue()) + " gp" : "No GE price") + "</html>");
-			itemIcons.accept(l, d);
-		}
-		return l;
+		int best = service.getBest(t);
+		String record = best == 0 ? "" : " Your best is " + best + ".";
+		return t.isComplete() ? (best > 0 && t.getKills() > best ? "New record! Your old best was " + best + "." : "Time's up!" + record)
+			: t.isRunning() ? "The clock only runs while you're logged in." + record
+			: "Press Start when you're ready. Kills count while the clock runs." + record;
 	}
 
 	private void refreshLog()
@@ -490,11 +414,11 @@ class BossTaskPanel extends PluginPanel
 		List<Task> done = service.getFinished();
 		if (done.isEmpty())
 		{
-			log.add(text(wrapped("Finished tasks and their drops are listed here.")));
+			log.add(Ui.text(Ui.wrapped("Finished tasks and their drops are listed here.")));
 		}
-		else if (service.getCurrent() == null)
+		else if (service.canUndoFinish())
 		{
-			JButton undo = button("Undo last finish", "Make the newest one your current task again");
+			JButton undo = Ui.button("Undo last finish", "Make the newest one your current task again");
 			undo.addActionListener(e ->
 			{
 				service.undoFinish();
@@ -509,83 +433,26 @@ class BossTaskPanel extends PluginPanel
 			JPanel row = new JPanel(new BorderLayout(6, 4));
 			row.setBackground(ColorScheme.DARKER_GRAY_COLOR);
 			row.setBorder(BorderFactory.createEmptyBorder(6, 6, 6, 6));
-			row.add(new JLabel(smallIcon(b)), BorderLayout.WEST);
+			row.add(new JLabel(Ui.icon(b, 36)), BorderLayout.WEST);
 
-			JPanel lines = column(2);
-			JLabel name = new JLabel("<html><body style='width:108px'>" + b.describe(t.getAmount()));
+			JPanel lines = Ui.column(2);
+			JLabel name = new JLabel("<html><body style='width:108px'>" + service.describe(t));
 			name.setFont(FontManager.getRunescapeFont());
 			name.setForeground(Color.WHITE);
 			lines.add(name);
-			lines.add(text(t.getDone() + "/" + t.getAmount() + ", " + date.format(new Date(t.getFinishedAt()))));
+			lines.add(Ui.text("<html><body style='width:108px'>" + t.status() + "<br>"
+				+ date.format(new Date(t.getFinishedAt())) + (t.isGroup() ? ", group" : "")));
 			row.add(lines, BorderLayout.CENTER);
 
 			if (!t.getDrops().isEmpty())
 			{
-				String list = byValue(t).stream()
-					.map(d -> (d.getQuantity() > 1 ? gp(d.getQuantity()) + " " : "") + d.getName())
+				String list = DropsView.byValue(t).stream()
+					.map(d -> (d.getQuantity() > 1 ? QuantityFormatter.quantityToStackSize(d.getQuantity()) + " " : "") + d.getName())
 					.collect(Collectors.joining(", "));
-				row.add(text(wrapped("<font color='#FFE81A'>" + gp(t.getTotalValue()) + " gp</font>: " + list)), BorderLayout.SOUTH);
+				row.add(Ui.text(Ui.wrapped("<font color='#FFE81A'>" + QuantityFormatter.quantityToStackSize(t.getTotalValue())
+					+ " gp</font>: " + list)), BorderLayout.SOUTH);
 			}
 			log.add(row);
 		}
-		log.revalidate();
-		log.repaint();
-	}
-
-	// ---------- helpers
-
-	private static List<Drop> byValue(Task t)
-	{
-		return t.getDrops().stream().sorted(Comparator.comparingLong(Drop::getValue).reversed()).collect(Collectors.toList());
-	}
-
-	private static BufferedImage image(Boss b)
-	{
-		return ImageUtil.loadImageResource(BossTaskPanel.class, "bosses/" + b.getId() + ".png");
-	}
-
-	private static ImageIcon smallIcon(Boss b)
-	{
-		return new ImageIcon(image(b).getScaledInstance(36, -1, Image.SCALE_SMOOTH));
-	}
-
-	private static JPanel column(int gap)
-	{
-		JPanel p = new JPanel(new RowLayout(gap));
-		p.setOpaque(false);
-		return p;
-	}
-
-	private static JButton button(String text, String tip)
-	{
-		JButton b = new JButton(text);
-		b.setToolTipText(tip);
-		b.setFocusPainted(false);
-		b.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
-		return b;
-	}
-
-	private static JLabel text(String s)
-	{
-		JLabel l = new JLabel(s);
-		l.setFont(FontManager.getRunescapeSmallFont());
-		l.setForeground(ColorScheme.LIGHT_GRAY_COLOR);
-		return l;
-	}
-
-	// Swing needs a fixed width to wrap text; its px are about 1.3 screen pixels
-	private static String wrapped(String s)
-	{
-		return s.isEmpty() ? "" : "<html><body style='width:146px'>" + s;
-	}
-
-	private static String centered(String s)
-	{
-		return "<html><body style='width:142px;text-align:center'>" + s;
-	}
-
-	private static String gp(long v)
-	{
-		return QuantityFormatter.quantityToStackSize(v);
 	}
 }

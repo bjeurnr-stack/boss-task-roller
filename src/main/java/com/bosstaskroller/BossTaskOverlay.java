@@ -33,8 +33,8 @@ class BossTaskOverlay extends OverlayPanel
 		panelComponent.setPreferredSize(new Dimension(160, 0));
 		panelComponent.getChildren().add(LineComponent.builder()
 			.left(p.getName())
-			.right(p.getDone() + "/" + p.getAmount())
-			.rightColor(p.getDone() >= p.getAmount() ? Color.GREEN : Color.WHITE)
+			.right(p.getStatus())
+			.rightColor(p.isComplete() ? Color.GREEN : Color.WHITE)
 			.build());
 		return super.render(graphics);
 	}

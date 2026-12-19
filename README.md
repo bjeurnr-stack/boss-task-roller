@@ -2,11 +2,17 @@
 
 A RuneLite plugin that rolls a random boss task, such as "Kill 20 Duke Sucellus".
 
+- Four kinds of goals: a number of kills, any unique drop, an amount of gp, or as many kills as you can within a time.
+- Bingo cards of 3 x 3 or 5 x 5 boss tasks that all count at the same time.
+- Group tasks: everyone in your RuneLite party gets the same task and sees how far the others are.
 - Counts your kills on the task by itself.
 - Shows only the drops you got on the current task, with their value.
 - Keeps finished tasks and their drops in a log, separately for each account.
 - Lets you choose which bosses can come up and how long tasks are.
 - Shows progress over the game and can notify you when a task is done.
+
+Group tasks share only the task and your progress on it (kills, gp, time and whether it is done) with your
+party, through RuneLite's own party service.
 
 Drops need RuneLite's own Loot Tracker plugin to be on. Single raid bosses and Gemstone Crab
 have to be counted with the +1 button.

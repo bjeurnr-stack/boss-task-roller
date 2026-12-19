@@ -4,10 +4,15 @@ import java.util.ArrayList;
 import java.util.List;
 import lombok.Data;
 
+/** A rolled goal and everything that happened on it. New fields need a default, as old saves don't have them. */
 @Data
 class Task
 {
+	static final long MINUTE = 60_000;
+
 	private String bossId;
+	private GoalType goal = GoalType.KILLS;
+	/** Kills, gp or minutes, depending on the goal. Always 1 for a unique. */
 	private int amount;
 	private long rolledAt;
 	private long finishedAt;
@@ -19,6 +24,13 @@ class Task
 	/** Correction made with the +1 and -1 buttons. */
 	private int manual;
 	private List<Drop> drops = new ArrayList<>();
+	/** First unique received on a unique goal. */
+	private String unique;
+	/** Time played on a time goal. */
+	private long elapsed;
+	private boolean running;
+	/** Rolled for the group. */
+	private boolean group;
 
 	/**
 	 * The two sources back each other up: a team kill may give no loot, and some bosses
@@ -29,20 +41,57 @@ class Task
 		return Math.max(kcKills, lootKills);
 	}
 
-	int getDone()
+	int getKills()
 	{
-		return Math.max(0, Math.min(amount, tracked() + manual));
+		return Math.max(0, tracked() + manual);
+	}
+
+	/** Progress in the same unit as the amount. */
+	long getDone()
+	{
+		long done;
+		switch (goal)
+		{
+			case UNIQUE:
+				done = unique == null ? 0 : 1;
+				break;
+			case GP:
+				done = getTotalValue();
+				break;
+			case TIME:
+				done = elapsed / MINUTE;
+				break;
+			default:
+				done = getKills();
+		}
+		return Math.min(amount, done);
+	}
+
+	/** Whether there is anything to lose by dropping this task. */
+	boolean isStarted()
+	{
+		return getKills() > 0 || elapsed > 0 || !drops.isEmpty();
 	}
 
 	void adjust(int delta)
 	{
-		int target = Math.max(0, Math.min(amount, getDone() + delta));
+		int target = Math.max(0, getKills() + delta);
+		if (goal == GoalType.KILLS)
+		{
+			target = Math.max(0, Math.min(amount, Math.min(amount, getKills()) + delta));
+		}
 		manual = target - tracked();
 	}
 
 	boolean isComplete()
 	{
 		return getDone() >= amount;
+	}
+
+	/** A time goal only counts while its clock runs. Others keep collecting drops until moved to the log. */
+	boolean isCounting()
+	{
+		return goal != GoalType.TIME || running;
 	}
 
 	long getTotalValue()
@@ -62,5 +111,32 @@ class Task
 			}
 		}
 		drops.add(new Drop(d.getId(), d.getName(), d.getQuantity(), d.getValue()));
+	}
+
+	/** Short progress, such as "4 / 20" or "12:30 left, 8 kills". */
+	String status()
+	{
+		switch (goal)
+		{
+			case UNIQUE:
+				return unique != null ? unique : kills(getKills());
+			case GP:
+				return Boss.shortNumber(getTotalValue()) + " / " + Boss.shortNumber(amount);
+			case TIME:
+				return (isComplete() ? "Time's up" : clock() + " left") + ", " + kills(getKills());
+			default:
+				return getDone() + " / " + amount;
+		}
+	}
+
+	private String clock()
+	{
+		long s = Math.max(0, amount * MINUTE - elapsed + 999) / 1000;
+		return s >= 3600 ? String.format("%d:%02d:%02d", s / 3600, s / 60 % 60, s % 60) : String.format("%d:%02d", s / 60, s % 60);
+	}
+
+	static String kills(int n)
+	{
+		return n + (n == 1 ? " kill" : " kills");
 	}
 }

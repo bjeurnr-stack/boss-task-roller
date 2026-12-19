@@ -1,6 +1,8 @@
 package com.bosstaskroller;
 
 import com.google.gson.Gson;
+import java.util.ArrayList;
+import java.util.EnumSet;
 import java.util.List;
 import java.util.Random;
 import java.util.stream.Collectors;
@@ -73,13 +75,13 @@ public class TaskServiceTest
 			for (int i = 0; i < 100; i++)
 			{
 				store.setSize(TaskSize.QUICK);
-				assertBetween(b.getId(), b.getMin(), b.getMax(), service.rollAmount(b));
+				assertBetween(b.getId(), b.getMin(), b.getMax(), service.rollAmount(b, GoalType.KILLS));
 				store.setSize(TaskSize.NORMAL);
-				assertBetween(b.getId(), b.getMin(), b.getMax(), service.rollAmount(b));
+				assertBetween(b.getId(), b.getMin(), b.getMax(), service.rollAmount(b, GoalType.KILLS));
 				store.setSize(TaskSize.GRIND);
-				assertBetween(b.getId(), b.getMax(), 2 * b.getMax(), service.rollAmount(b));
+				assertBetween(b.getId(), b.getMax(), 2 * b.getMax(), service.rollAmount(b, GoalType.KILLS));
 				store.setSize(TaskSize.CUSTOM);
-				assertBetween(b.getId(), 5, 50, service.rollAmount(b));
+				assertBetween(b.getId(), 5, 50, service.rollAmount(b, GoalType.KILLS));
 			}
 		}
 	}
@@ -148,19 +150,19 @@ public class TaskServiceTest
 	public void manualCorrectionsStack()
 	{
 		Task t = rollOnly("vorkath");
-		service.adjust(-1);
+		service.adjust(t, -1);
 		assertEquals(0, t.getDone());
-		service.adjust(1);
+		service.adjust(t, 1);
 		service.onLoot("Vorkath", 732, 1, List.of());
 		assertEquals(2, t.getDone());
-		service.adjust(-1);
+		service.adjust(t, -1);
 		assertEquals(1, t.getDone());
 		for (int i = 0; i < 200; i++)
 		{
 			service.onLoot("Vorkath", 732, 1, List.of());
 		}
 		assertTrue(t.isComplete());
-		service.adjust(-1);
+		service.adjust(t, -1);
 		assertEquals(t.getAmount() - 1, t.getDone());
 	}
 
@@ -189,5 +191,137 @@ public class TaskServiceTest
 		assertNull(service.getCurrent());
 		store.setReady(false);
 		assertNull(service.roll());
+	}
+
+	private Task goal(String id, GoalType g)
+	{
+		store.setGoals(EnumSet.of(g));
+		Task t = rollOnly(id);
+		assertEquals(g, t.getGoal());
+		return t;
+	}
+
+	@Test
+	public void goalsFitTheirBosses()
+	{
+		store.setGoals(EnumSet.allOf(GoalType.class));
+		service.setIncluded(bosses, true);
+		for (int i = 0; i < 3000; i++)
+		{
+			Task t = service.roll();
+			Boss b = service.boss(t);
+			assertTrue(b.getId() + t.getGoal(), b.supports(t.getGoal()));
+			assertTrue(t.getAmount() > 0);
+			if (t.getGoal() == GoalType.GP)
+			{
+				assertTrue(t.getAmount() >= 100_000 && t.getAmount() <= 30_000_000);
+			}
+			assertFalse(service.describe(t).isEmpty() || t.status().isEmpty());
+		}
+		store.setGoals(EnumSet.noneOf(GoalType.class));
+		assertNull(service.roll());
+	}
+
+	@Test
+	public void uniqueGoal()
+	{
+		Task t = goal("zulrah", GoalType.UNIQUE);
+		List<String> told = new ArrayList<>();
+		service.setOnReached(told::add);
+		service.onLoot("Zulrah", 725, 1, List.of(new Drop(1, "Zulrah's scales", 100, 5000)));
+		assertFalse(t.isComplete());
+		assertEquals("1 kill", t.status());
+		service.onLoot("Zulrah", 725, 1, List.of(new Drop(2, "Tanzanite fang", 1, 5000)));
+		assertTrue(t.isComplete());
+		assertEquals("Tanzanite fang", t.status());
+		assertEquals(List.of("Boss task done: Get a unique from Zulrah"), told);
+		assertTrue(service.findBoss("hueycoatl").isUnique("Tome of earth (empty)"));
+	}
+
+	@Test
+	public void gpGoal()
+	{
+		Task t = goal("vorkath", GoalType.GP);
+		t.setAmount(1_300_000);
+		assertEquals("Make 1.3M gp from Vorkath", service.describe(t));
+		service.onLoot("Vorkath", 732, 1, List.of(drop(1, 2, 900_000)));
+		assertEquals("900K / 1.3M", t.status());
+		service.onLoot("Vorkath", 732, 1, List.of(drop(1, 2, 900_000)));
+		assertTrue(t.isComplete());
+	}
+
+	@Test
+	public void timeGoal()
+	{
+		Task t = goal("vorkath", GoalType.TIME);
+		t.setAmount(30);
+		assertFalse(service.onLoot("Vorkath", 732, 1, List.of()));
+		assertFalse(service.onTime(600));
+		service.setRunning(t, true);
+		assertTrue(service.onTime(60_000));
+		service.onLoot("Vorkath", 732, 1, List.of());
+		assertEquals("29:00 left, 1 kill", t.status());
+		// The clock is paused after a restart, but the time is kept
+		service.reload();
+		t = service.getCurrent();
+		assertFalse(t.isRunning());
+		assertEquals(60_000, t.getElapsed());
+		service.setRunning(t, true);
+		service.onTime(29 * Task.MINUTE);
+		assertTrue(t.isComplete() && !t.isRunning());
+		assertFalse(service.onLoot("Vorkath", 732, 1, List.of()));
+		assertEquals("Time's up, 1 kill", t.status());
+		service.finish();
+		Task next = goal("vorkath", GoalType.TIME);
+		next.setAmount(30);
+		assertEquals(1, service.getBest(next));
+	}
+
+	@Test
+	public void bingo()
+	{
+		store.setGoals(EnumSet.allOf(GoalType.class));
+		assertTrue(service.rollBingo(5));
+		Bingo b = service.getBingo();
+		assertEquals(25, b.getCells().stream().map(Task::getBossId).distinct().count());
+		assertTrue(b.getCells().stream().noneMatch(t -> t.getGoal() == GoalType.TIME));
+
+		store.setGoals(EnumSet.of(GoalType.KILLS));
+		service.rollBingo(3);
+		Bingo card = service.getBingo();
+		List<String> told = new ArrayList<>();
+		service.setOnReached(told::add);
+		for (int i : new int[]{0, 4, 8})
+		{
+			Boss boss = bosses.get(i);
+			card.getCells().get(i).setBossId("vorkath");
+			card.getCells().get(i).setAmount(2);
+			assertNotNull(boss);
+		}
+		service.onLoot("Vorkath", 732, 1, List.of());
+		assertEquals(0, card.getDone());
+		service.onLoot("Vorkath", 732, 1, List.of(drop(1, 1, 1)));
+		assertEquals(3, card.getDone());
+		assertEquals(1, card.getLines());
+		assertEquals(4, told.size());
+		assertEquals("Bingo! You finished a line.", told.get(3));
+		// Finished squares stop collecting
+		assertFalse(service.onLoot("Vorkath", 732, 1, List.of(drop(1, 1, 1))));
+		service.reload();
+		assertEquals(card, service.getBingo());
+		card = service.getBingo();
+		card.getCells().forEach(t -> t.setManual(1000));
+		assertEquals(8, card.getLines());
+		assertTrue(card.isComplete());
+	}
+
+	@Test
+	public void readsSavesFromTheFirstVersion()
+	{
+		store.setState("{\"current\":{\"bossId\":\"vorkath\",\"amount\":20,\"rolledAt\":1,\"finishedAt\":0,\"kcKills\":3,\"lastKc\":70,"
+			+ "\"lootKills\":3,\"manual\":0,\"drops\":[]},\"finished\":[]}");
+		service.reload();
+		assertEquals(GoalType.KILLS, service.getCurrent().getGoal());
+		assertEquals("3 / 20", service.getCurrent().status());
 	}
 }
