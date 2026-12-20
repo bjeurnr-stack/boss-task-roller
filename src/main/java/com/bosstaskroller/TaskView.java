@@ -40,6 +40,9 @@ class TaskView
 	/** Whether the player can put the task away. */
 	@Setter
 	private boolean finishable = true;
+	/** Whether the player can correct the kills. */
+	@Setter
+	private boolean adjustable = true;
 	private Task task;
 	private Boss pictured;
 
@@ -127,7 +130,7 @@ class TaskView
 		{
 			controls.add(clock);
 		}
-		if (t.getGoal() != GoalType.GP)
+		if (adjustable && t.getGoal() != GoalType.GP)
 		{
 			controls.add(less);
 			controls.add(more);

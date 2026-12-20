@@ -2,7 +2,9 @@ package com.bosstaskroller;
 
 import com.google.gson.Gson;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collections;
+import java.util.EnumSet;
 import java.util.List;
 import java.util.Random;
 import net.runelite.client.party.messages.PartyMemberMessage;
@@ -40,6 +42,56 @@ public class GroupServiceTest
 			group.setOnNews(news::add);
 		}
 
+		private void receive(PartyMemberMessage m)
+		{
+			if (m instanceof BossTaskRollerTask)
+			{
+				group.onTask((BossTaskRollerTask) m);
+			}
+			else if (m instanceof BossTaskRollerBingo)
+			{
+				group.onCard((BossTaskRollerBingo) m);
+			}
+			else if (m instanceof BossTaskRollerBingoProgress)
+			{
+				group.onRaceProgress((BossTaskRollerBingoProgress) m);
+			}
+			else if (m instanceof BossTaskRollerShare)
+			{
+				group.onShare((BossTaskRollerShare) m);
+			}
+			else if (m instanceof BossTaskRollerOwner)
+			{
+				group.onOwner((BossTaskRollerOwner) m);
+			}
+			else if (m instanceof BossTaskRollerAdjust)
+			{
+				group.onAdjust((BossTaskRollerAdjust) m);
+			}
+			else
+			{
+				group.onProgress((BossTaskRollerProgress) m);
+			}
+		}
+
+		/** Closes RuneLite. */
+		void leaveParty()
+		{
+			party.remove(this);
+			party.forEach(p -> p.group.onLeave(id));
+		}
+
+		BossTaskRollerProgress member(String name)
+		{
+			return group.getMembers().stream().filter(m -> m.getName().equals(name)).findFirst()
+				.map(GroupService.Member::getProgress).orElse(null);
+		}
+
+		Task square(int i)
+		{
+			return service.getTeam().getCells().get(i);
+		}
+
 		void joinParty()
 		{
 			party.add(this);
@@ -58,22 +110,7 @@ public class GroupServiceTest
 				{
 					PartyMemberMessage copy = gson.fromJson(json, m.getClass());
 					copy.setMemberId(id);
-					if (copy instanceof BossTaskRollerTask)
-					{
-						p.group.onTask((BossTaskRollerTask) copy);
-					}
-					else if (copy instanceof BossTaskRollerBingo)
-					{
-						p.group.onRace((BossTaskRollerBingo) copy);
-					}
-					else if (copy instanceof BossTaskRollerBingoProgress)
-					{
-						p.group.onRaceProgress((BossTaskRollerBingoProgress) copy);
-					}
-					else
-					{
-						p.group.onProgress((BossTaskRollerProgress) copy);
-					}
+					p.receive(copy);
 				});
 			}
 		}
@@ -93,6 +130,8 @@ public class GroupServiceTest
 		@Override
 		public void create()
 		{
+			party.add(this);
+			group.onPartyChanged();
 		}
 
 		@Override
@@ -109,6 +148,12 @@ public class GroupServiceTest
 		public boolean isMe(long memberId)
 		{
 			return memberId == id;
+		}
+
+		@Override
+		public String getMyName()
+		{
+			return "P" + id;
 		}
 
 		@Override
@@ -133,7 +178,7 @@ public class GroupServiceTest
 	{
 		ann = new Player(1);
 		bob = new Player(2);
-		ann.joinParty();
+		ann.group.createParty();
 		bob.joinParty();
 	}
 
@@ -153,7 +198,7 @@ public class GroupServiceTest
 			Task t = p.service.getRace().getCells().get(i);
 			p.service.adjust(t, t.getAmount());
 		}
-		p.group.sendRaceProgress();
+		p.group.sendChanges();
 		deliver();
 	}
 
@@ -171,13 +216,13 @@ public class GroupServiceTest
 		assertEquals(List.of("New group task: " + ann.service.describe(a)), bob.news);
 
 		bob.service.adjust(b, b.getAmount());
-		bob.group.sendProgress();
+		bob.group.sendChanges();
 		deliver();
 		assertTrue(b.isComplete());
 		assertFalse(a.isComplete());
-		assertTrue(ann.group.getMembers().get("P2").isComplete());
-		assertFalse(bob.group.getMembers().get("P1").isComplete());
-		assertFalse(ann.group.getMembers().containsKey("P1"));
+		assertTrue(ann.member("P2").isComplete());
+		assertFalse(bob.member("P1").isComplete());
+		assertNull(ann.member("P1"));
 		assertEquals(List.of("P2 finished the group task."), ann.news);
 		assertTrue("Ann is not done", bob.group.isTaskOpen());
 
@@ -187,11 +232,11 @@ public class GroupServiceTest
 		assertEquals(ann.service.getGroupId(), cas.service.getGroupId());
 		assertEquals(0, cas.service.getGroup().getKills());
 		assertEquals(2, cas.group.getMembers().size());
-		assertTrue(cas.group.getMembers().get("P2").isComplete());
+		assertTrue(cas.member("P2").isComplete());
 		assertEquals("no second message", 1, ann.news.size());
 
 		bob.group.onLeave(1);
-		assertFalse(bob.group.getMembers().containsKey("P1"));
+		assertNull(bob.member("P1"));
 	}
 
 	@Test
@@ -212,16 +257,264 @@ public class GroupServiceTest
 	}
 
 	@Test
-	public void rollingAtTheSameTimeEndsInOneTask()
+	public void theFirstOwnerKeepsTheParty()
+	{
+		assertTrue(ann.group.isOwner());
+		assertFalse(bob.group.isOwner());
+		assertEquals("You", ann.group.getOwnerName());
+		assertEquals("P1", bob.group.getOwnerName());
+		assertFalse("only the owner rolls", bob.group.roll());
+		assertFalse(bob.group.rollCard(BingoKind.TEAM, 3));
+		bob.group.becomeOwner();
+		assertFalse(bob.group.isOwner());
+
+		// Nobody can take over while the owner is away, not even in a new session
+		ann.leaveParty();
+		bob.group.onPartyChanged();
+		bob.group.becomeOwner();
+		assertFalse(bob.group.isOwner());
+		assertEquals("P1", bob.group.getOwnerName());
+		// The owner is still the owner after a restart
+		ann.group.onPartyChanged();
+		ann.joinParty();
+		assertTrue(ann.group.isOwner());
+	}
+
+	@Test
+	public void aPartyWithoutAnOwnerCanGetOne() throws Exception
+	{
+		otherParty();
+		ann.joinParty();
+		bob.joinParty();
+		assertNull(ann.group.getOwnerName());
+		assertFalse(ann.group.roll());
+		// Both press the button before they hear from each other
+		bob.group.becomeOwner();
+		Thread.sleep(5);
+		ann.group.becomeOwner();
+		deliver();
+		assertTrue(bob.group.isOwner());
+		assertFalse(ann.group.isOwner());
+		assertEquals("P2", ann.group.getOwnerName());
+		// Someone new hears who the owner is while the owner is away
+		bob.leaveParty();
+		Player cas = new Player(3);
+		cas.joinParty();
+		assertEquals("P2", cas.group.getOwnerName());
+	}
+
+	@Test
+	public void onlyTheOwnerCorrectsKills() throws Exception
 	{
 		ann.group.roll();
-		bob.group.roll();
-		ann.group.rollRace(3);
-		bob.group.rollRace(3);
+		ann.group.rollCard(BingoKind.RACE, 3);
 		deliver();
-		assertEquals(ann.service.getGroupId(), bob.service.getGroupId());
-		assertEquals(ann.service.describe(ann.service.getGroup()), bob.service.describe(bob.service.getGroup()));
-		assertEquals(ann.service.getRace().getId(), bob.service.getRace().getId());
+		assertTrue(ann.group.canAdjust(ann.service.getGroupParty()));
+		assertFalse(bob.group.canAdjust(bob.service.getGroupParty()));
+
+		ann.group.adjust(2, null, -1, 1);
+		ann.group.adjust(2, BingoKind.RACE, 4, 1);
+		deliver();
+		assertEquals(1, bob.service.getGroup().getKills());
+		assertEquals(0, ann.service.getGroup().getKills());
+		assertEquals(1, ann.member("P2").getKills());
+		assertEquals(1, bob.service.getRace().getCells().get(4).getKills());
+		GroupService.Standing s = ann.group.getStandings().stream().filter(p -> !p.isMe()).findFirst().get();
+		assertEquals(1, s.getKills(4));
+		ann.group.adjust(2, null, -1, -1);
+		deliver();
+		assertEquals(0, bob.service.getGroup().getKills());
+
+		// Others can't, not through the plugin and not with a message of their own
+		bob.group.adjust(1, null, -1, 1);
+		deliver();
+		String id = ann.service.getGroupId();
+		bob.send(new BossTaskRollerAdjust(id, 1, -1, 1));
+		Player cas = new Player(3);
+		cas.joinParty();
+		cas.send(new BossTaskRollerAdjust(id, 2, -1, 1));
+		ann.send(new BossTaskRollerAdjust(id, 2, -1, 500));
+		ann.send(new BossTaskRollerAdjust(id, 2, 99, 1));
+		ann.send(new BossTaskRollerAdjust(ann.service.getRace().getId(), 2, 99, 1));
+		ann.send(new BossTaskRollerAdjust(null, 2, -1, 1));
+		deliver();
+		assertEquals(0, ann.service.getGroup().getKills());
+		assertEquals(0, bob.service.getGroup().getKills());
+	}
+
+	/** A team card with a kill, a drop and a gp square in front. */
+	private void teamCard()
+	{
+		ann.store.setGoals(EnumSet.of(GoalType.KILLS));
+		ann.group.rollCard(BingoKind.TEAM, 3);
+		List<Task> cells = ann.service.getTeam().getCells();
+		for (int i = 0; i < 9; i++)
+		{
+			cells.get(i).setBossId(i == 0 ? "vorkath" : i == 1 ? "zulrah" : i == 2 ? "cerberus" : "kraken");
+			cells.get(i).setGoal(i == 1 ? GoalType.UNIQUE : i == 2 ? GoalType.GP : GoalType.KILLS);
+			cells.get(i).setAmount(i == 0 ? 5 : i == 1 ? 1 : i == 2 ? 1_000_000 : 50);
+		}
+		// Bob has not heard of the card yet, so he gets this one
+		queue.clear();
+		ann.group.onJoin();
+		deliver();
+	}
+
+	private void vorkath(Player p, int times)
+	{
+		for (int i = 0; i < times; i++)
+		{
+			p.service.onLoot("Vorkath", 732, 1, List.of(new Drop(5, "Coins", 1, 1000)));
+			p.group.sendChanges();
+		}
+		deliver();
+	}
+
+	@Test
+	public void theTeamFillsInOneCard()
+	{
+		teamCard();
+		assertEquals(ann.service.getTeam().getId(), bob.service.getTeam().getId());
+		assertNotEquals(ann.service.getTeam().getPlayer(), bob.service.getTeam().getPlayer());
+		assertTrue(bob.group.isNewCard());
+		bob.news.clear();
+
+		vorkath(ann, 2);
+		vorkath(bob, 2);
+		for (Player p : List.of(ann, bob))
+		{
+			assertEquals("4 / 5", p.square(0).status());
+			assertEquals(2, p.square(0).getOwnKills());
+			assertEquals(0, p.service.getTeam().getDone());
+		}
+		vorkath(bob, 1);
+		assertTrue(ann.square(0).isComplete() && bob.square(0).isComplete());
+		assertEquals(List.of("P2 finished a team square: Kill 5 Vorkath"), ann.news);
+		// A finished square stops counting for everyone
+		assertFalse(ann.service.onLoot("Vorkath", 732, 1, List.of()));
+
+		// Drops and gp add up as well
+		bob.service.onLoot("Zulrah", 725, 1, List.of(new Drop(1, "Tanzanite fang", 1, 5000)));
+		for (Player p : List.of(ann, bob))
+		{
+			p.service.onLoot("Cerberus", 318, 1, List.of(new Drop(2, "Primordial crystal", 1, 600_000)));
+			p.group.sendChanges();
+		}
+		deliver();
+		assertEquals("Tanzanite fang", ann.square(1).status());
+		assertTrue(ann.square(1).getDrops().isEmpty());
+		assertEquals("1.2M / 1M", ann.square(2).status());
+		assertEquals(600_000, ann.square(2).getOwnValue());
+		assertEquals(1, ann.service.getTeam().getLines());
+		assertEquals(1, bob.service.getTeam().getLines());
+		assertTrue(ann.news.toString(), ann.news.contains("P2 finished a bingo line for the team!"));
+	}
+
+	@Test
+	public void theOwnerCorrectsTheTeamsCount()
+	{
+		teamCard();
+		vorkath(bob, 3);
+		// Ann has no kills herself, but can still take one of the team's away
+		ann.service.adjust(ann.square(0), -1);
+		ann.group.sendChanges();
+		deliver();
+		assertEquals(2, ann.square(0).getKills());
+		assertEquals(2, bob.square(0).getKills());
+		assertEquals(3, bob.square(0).getOwnKills());
+		vorkath(bob, 3);
+		assertTrue(ann.square(0).isComplete());
+		// Open again after a correction
+		ann.service.adjust(ann.square(0), -1);
+		ann.group.sendChanges();
+		deliver();
+		assertFalse(bob.square(0).isComplete());
+	}
+
+	@Test
+	public void theTeamKeepsWhatAbsentPlayersDid() throws Exception
+	{
+		teamCard();
+		vorkath(bob, 2);
+		bob.leaveParty();
+		// Someone who never met Bob still gets his kills
+		Player cas = new Player(3);
+		cas.joinParty();
+		assertEquals(2, cas.square(0).getKills());
+		assertEquals(3, cas.service.getTeam().getShares().size());
+		// Bob goes on alone, and Cas meanwhile
+		vorkath(bob, 1);
+		vorkath(cas, 1);
+		assertEquals(3, ann.square(0).getKills());
+		ann.service.reload();
+		assertEquals(3, ann.square(0).getKills());
+		bob.service.reload();
+		bob.joinParty();
+		for (Player p : List.of(ann, bob, cas))
+		{
+			assertEquals(4, p.square(0).getKills());
+			assertEquals(3, p.service.getTeam().getShares().size());
+		}
+	}
+
+	@Test
+	public void anOldSaveCatchesUp()
+	{
+		teamCard();
+		String old = bob.store.getState();
+		vorkath(bob, 3);
+		// Bob's game crashed before it saved
+		bob.leaveParty();
+		bob.store.setState(old);
+		bob.service.reload();
+		bob.group.onPartyChanged();
+		bob.joinParty();
+		assertEquals(bob.square(0).getKills(), ann.square(0).getKills());
+		vorkath(bob, 1);
+		assertEquals(1, bob.square(0).getKills());
+		assertEquals(1, ann.square(0).getKills());
+	}
+
+	@Test
+	public void theTeamCardWaitsForTheAccount()
+	{
+		bob.store.setReady(false);
+		teamCard();
+		vorkath(ann, 2);
+		assertNull(bob.service.getTeam());
+		bob.store.setReady(true);
+		bob.service.reload();
+		bob.group.onAccount();
+		deliver();
+		assertEquals(2, bob.square(0).getKills());
+		assertEquals(2, ann.service.getTeam().getShares().size());
+	}
+
+	@Test
+	public void badSharesAreIgnored()
+	{
+		teamCard();
+		String card = ann.service.getTeam().getId();
+		String who = "00000000-0000-0000-0000-000000000000";
+		for (BossTaskRollerShare m : List.of(
+			new BossTaskRollerShare(card, "x", "P2", 1, List.of(new Share.Part(0, 5, 0, null)), true),
+			new BossTaskRollerShare(card, who, "P2", 1, null, true),
+			new BossTaskRollerShare(card, who, "P2", 0, List.of(new Share.Part(0, 5, 0, null)), true),
+			new BossTaskRollerShare(who, who, "P2", 1, List.of(new Share.Part(0, 5, 0, null)), true),
+			new BossTaskRollerShare(null, null, null, 1, List.of(), true)))
+		{
+			m.setMemberId(2);
+			ann.group.onShare(m);
+			assertEquals(2, ann.service.getTeam().getShares().size());
+		}
+		BossTaskRollerShare odd = new BossTaskRollerShare(card, who, "<img src=x>someone@example.com", 3, Arrays.asList(null,
+			new Share.Part(99, 1, 1, null), new Share.Part(-1, 1, 1, null), new Share.Part(1, 1, 1, "<b>Not a drop"),
+			new Share.Part(2, Integer.MAX_VALUE, Long.MIN_VALUE, null)), true);
+		odd.setMemberId(2);
+		ann.group.onShare(odd);
+		assertEquals("Friend", ann.service.getTeam().getShares().get(who).getName());
+		assertFalse(ann.square(1).isComplete());
+		assertFalse(ann.square(2).isComplete());
 	}
 
 	@Test
@@ -232,7 +525,7 @@ public class GroupServiceTest
 		deliver();
 		String id = ann.service.getGroupId();
 		otherParty();
-		cas.joinParty();
+		cas.group.createParty();
 		cas.group.roll();
 		deliver();
 		// Ann's task is newer, but this party is doing Cas's
@@ -259,7 +552,7 @@ public class GroupServiceTest
 	{
 		bob.store.setReady(false);
 		ann.group.roll();
-		ann.group.rollRace(3);
+		ann.group.rollCard(BingoKind.RACE, 3);
 		deliver();
 		assertNull(bob.service.getGroup());
 		assertNull(bob.service.getRace());
@@ -275,21 +568,21 @@ public class GroupServiceTest
 	@Test
 	public void race() throws Exception
 	{
-		assertTrue(ann.group.rollRace(3));
+		assertTrue(ann.group.rollCard(BingoKind.RACE, 3));
 		deliver();
 		Bingo a = ann.service.getRace();
 		Bingo b = bob.service.getRace();
-		assertTrue(bob.group.isNewRace());
+		assertTrue(bob.group.isNewCard());
 		for (int i = 0; i < 9; i++)
 		{
 			assertEquals(ann.service.describe(a.getCells().get(i)), bob.service.describe(b.getCells().get(i)));
 		}
-		assertFalse(ann.group.isRaceOpen());
+		assertFalse(ann.group.isCardOpen(BingoKind.RACE));
 		assertNull(ann.service.getBingo());
 
 		finish(bob, 0, 1);
 		assertEquals(0, a.getDone());
-		assertTrue(ann.group.isRaceOpen());
+		assertTrue(ann.group.isCardOpen(BingoKind.RACE));
 		assertEquals("P2", ann.group.getStandings().get(0).getName());
 		assertNull(GroupService.firstLine(ann.group.getStandings()));
 		finish(bob, 2);
@@ -309,7 +602,7 @@ public class GroupServiceTest
 			List<GroupService.Standing> s = p.group.getStandings();
 			assertEquals(p == bob, s.get(0).isMe());
 			assertEquals(9, s.get(1).getDone());
-			assertFalse(p.group.isRaceOpen());
+			assertFalse(p.group.isCardOpen(BingoKind.RACE));
 		}
 		// Taking a kill back takes the line back as well
 		bob.service.adjust(b.getCells().get(4), -1);
@@ -326,7 +619,7 @@ public class GroupServiceTest
 	@Test
 	public void killsCountForTheRace()
 	{
-		ann.group.rollRace(3);
+		ann.group.rollCard(BingoKind.RACE, 3);
 		deliver();
 		List<String> told = new ArrayList<>();
 		ann.service.setOnReached(told::add);
@@ -369,7 +662,7 @@ public class GroupServiceTest
 			new BossTaskRollerBingo("x", 1, 3, Collections.nCopies(9, ok))))
 		{
 			m.setMemberId(2);
-			ann.group.onRace(m);
+			ann.group.onCard(m);
 			assertNull(ann.service.getRace());
 		}
 		ann.group.onProgress(new BossTaskRollerProgress(null, 1, 1, 1, false));
@@ -377,11 +670,11 @@ public class GroupServiceTest
 		BossTaskRollerProgress odd = new BossTaskRollerProgress(ann.service.getGroupId(), -5, -5, Long.MIN_VALUE, false);
 		odd.setMemberId(2);
 		ann.group.onProgress(odd);
-		assertEquals("0 / " + ann.service.getGroup().getAmount(), ann.group.describe(ann.group.getMembers().get("P2")));
+		assertEquals("0 / " + ann.service.getGroup().getAmount(), ann.group.describe(ann.member("P2")));
 
 		// A win without the squares for it is no win
-		ann.group.rollRace(5);
-		BossTaskRollerBingoProgress fake = new BossTaskRollerBingoProgress(ann.service.getRace().getId(), 1 << 30 | 3, 1, 1);
+		ann.group.rollCard(BingoKind.RACE, 5);
+		BossTaskRollerBingoProgress fake = new BossTaskRollerBingoProgress(ann.service.getRace().getId(), 1 << 30 | 3, 1, 1, null);
 		fake.setMemberId(2);
 		ann.group.onRaceProgress(fake);
 		GroupService.Standing s = ann.group.getStandings().get(0);

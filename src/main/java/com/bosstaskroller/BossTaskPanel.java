@@ -136,11 +136,11 @@ class BossTaskPanel extends PluginPanel
 		}
 		else if (tabs.get(tab) == bingo)
 		{
-			groupService.setNewRace(false);
+			groupService.setNewCard(false);
 		}
 		for (int i = 0; i < tabs.size(); i++)
 		{
-			boolean wants = tabs.get(i) == group && groupService.isNewTask() || tabs.get(i) == bingo && groupService.isNewRace();
+			boolean wants = tabs.get(i) == group && groupService.isNewTask() || tabs.get(i) == bingo && groupService.isNewCard();
 			tabButtons.get(i).setBackground(i == tab ? Ui.PAPER : ColorScheme.DARKER_GRAY_COLOR);
 			tabButtons.get(i).setForeground(i == tab ? Ui.BROWN : wants ? Ui.YELLOW : ColorScheme.LIGHT_GRAY_COLOR);
 		}
@@ -459,7 +459,7 @@ class BossTaskPanel extends PluginPanel
 				String list = DropsView.byValue(t).stream()
 					.map(d -> (d.getQuantity() > 1 ? QuantityFormatter.quantityToStackSize(d.getQuantity()) + " " : "") + d.getName())
 					.collect(Collectors.joining(", "));
-				row.add(Ui.text(Ui.wrapped("<font color='#FFE81A'>" + QuantityFormatter.quantityToStackSize(t.getTotalValue())
+				row.add(Ui.text(Ui.wrapped("<font color='#FFE81A'>" + QuantityFormatter.quantityToStackSize(t.getOwnValue())
 					+ " gp</font>: " + list)), BorderLayout.SOUTH);
 			}
 			log.add(row);

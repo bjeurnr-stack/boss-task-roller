@@ -56,6 +56,7 @@ public class BossTaskRollerPlugin extends Plugin
 {
 	private static final String STATE = "state";
 	private static final String EXCLUDED = "excluded";
+	private static final String OWNERS = "owners";
 
 	@Inject
 	private ClientToolbar clientToolbar;
@@ -140,6 +141,10 @@ public class BossTaskRollerPlugin extends Plugin
 		wsClient.registerMessage(BossTaskRollerProgress.class);
 		wsClient.registerMessage(BossTaskRollerBingo.class);
 		wsClient.registerMessage(BossTaskRollerBingoProgress.class);
+		wsClient.registerMessage(BossTaskRollerTeamBingo.class);
+		wsClient.registerMessage(BossTaskRollerShare.class);
+		wsClient.registerMessage(BossTaskRollerOwner.class);
+		wsClient.registerMessage(BossTaskRollerAdjust.class);
 	}
 
 	@Override
@@ -149,6 +154,10 @@ public class BossTaskRollerPlugin extends Plugin
 		wsClient.unregisterMessage(BossTaskRollerProgress.class);
 		wsClient.unregisterMessage(BossTaskRollerBingo.class);
 		wsClient.unregisterMessage(BossTaskRollerBingoProgress.class);
+		wsClient.unregisterMessage(BossTaskRollerTeamBingo.class);
+		wsClient.unregisterMessage(BossTaskRollerShare.class);
+		wsClient.unregisterMessage(BossTaskRollerOwner.class);
+		wsClient.unregisterMessage(BossTaskRollerAdjust.class);
 		overlayManager.remove(overlay);
 		clientToolbar.removeNavigation(navButton);
 		panel.stop();
@@ -176,34 +185,12 @@ public class BossTaskRollerPlugin extends Plugin
 			{
 				return;
 			}
-			String before = groupProgress();
-			int squares = raceProgress();
 			if (change.getAsBoolean())
 			{
 				panel.refreshTasks();
-				if (!groupProgress().equals(before))
-				{
-					group.sendProgress();
-				}
-				if (raceProgress() != squares)
-				{
-					group.sendRaceProgress();
-				}
+				group.sendChanges();
 			}
 		});
-	}
-
-	/** What the party wants to know. Clocks only once a minute. */
-	private String groupProgress()
-	{
-		Task t = service.getGroup();
-		return t == null ? "" : t.getKills() + " " + t.getTotalValue() + " " + t.getElapsed() / Task.MINUTE + " " + t.isComplete();
-	}
-
-	private int raceProgress()
-	{
-		Bingo b = service.getRace();
-		return b == null ? 0 : b.getSquares();
 	}
 
 	@Subscribe
@@ -263,7 +250,7 @@ public class BossTaskRollerPlugin extends Plugin
 	public void onConfigChanged(ConfigChanged event)
 	{
 		if (BossTaskRollerConfig.GROUP.equals(event.getGroup()) && !STATE.equals(event.getKey())
-			&& !EXCLUDED.equals(event.getKey()))
+			&& !EXCLUDED.equals(event.getKey()) && !OWNERS.equals(event.getKey()))
 		{
 			SwingUtilities.invokeLater(() ->
 			{
@@ -303,13 +290,37 @@ public class BossTaskRollerPlugin extends Plugin
 	@Subscribe
 	public void onBossTaskRollerBingo(BossTaskRollerBingo event)
 	{
-		onParty(() -> group.onRace(event));
+		onParty(() -> group.onCard(event));
 	}
 
 	@Subscribe
 	public void onBossTaskRollerBingoProgress(BossTaskRollerBingoProgress event)
 	{
 		onParty(() -> group.onRaceProgress(event));
+	}
+
+	@Subscribe
+	public void onBossTaskRollerTeamBingo(BossTaskRollerTeamBingo event)
+	{
+		onParty(() -> group.onCard(event));
+	}
+
+	@Subscribe
+	public void onBossTaskRollerShare(BossTaskRollerShare event)
+	{
+		onParty(() -> group.onShare(event));
+	}
+
+	@Subscribe
+	public void onBossTaskRollerOwner(BossTaskRollerOwner event)
+	{
+		onParty(() -> group.onOwner(event));
+	}
+
+	@Subscribe
+	public void onBossTaskRollerAdjust(BossTaskRollerAdjust event)
+	{
+		onParty(() -> group.onAdjust(event));
 	}
 
 	@Subscribe
@@ -389,11 +400,23 @@ public class BossTaskRollerPlugin extends Plugin
 		}
 
 		@Override
+		public String getMyName()
+		{
+			return name(partyService.getLocalMember());
+		}
+
+		@Override
 		public String getName(long memberId)
 		{
-			PartyMember m = partyService.getMemberById(memberId);
+			String name = name(partyService.getMemberById(memberId));
+			return name == null ? "Friend " + Math.abs(memberId % 1000) : name;
+		}
+
+		/** RuneLite gives members without a known name a placeholder such as "<unknown>". */
+		private String name(PartyMember m)
+		{
 			String name = m == null ? null : m.getDisplayName();
-			return name == null || name.startsWith("<") ? "Friend " + Math.abs(memberId % 1000) : name;
+			return name == null || name.isEmpty() || name.startsWith("<") ? null : name;
 		}
 	}
 
@@ -435,6 +458,18 @@ public class BossTaskRollerPlugin extends Plugin
 		public void saveExcluded(Set<String> ids)
 		{
 			configManager.setConfiguration(BossTaskRollerConfig.GROUP, EXCLUDED, String.join(",", new TreeSet<>(ids)));
+		}
+
+		@Override
+		public String loadOwners()
+		{
+			return configManager.getConfiguration(BossTaskRollerConfig.GROUP, OWNERS);
+		}
+
+		@Override
+		public void saveOwners(String json)
+		{
+			configManager.setConfiguration(BossTaskRollerConfig.GROUP, OWNERS, json);
 		}
 
 		@Override

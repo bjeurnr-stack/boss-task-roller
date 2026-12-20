@@ -20,6 +20,12 @@ interface TaskStore
 
 	void saveExcluded(Set<String> ids);
 
+	/** Who owns which party, for all accounts. */
+	@Nullable
+	String loadOwners();
+
+	void saveOwners(String json);
+
 	/** Kinds of goals that can be rolled. */
 	Set<GoalType> getGoals();
 

@@ -6,7 +6,9 @@ import java.awt.GridLayout;
 import java.awt.event.MouseAdapter;
 import java.awt.event.MouseEvent;
 import java.util.ArrayList;
+import java.util.EnumMap;
 import java.util.List;
+import java.util.Map;
 import java.util.function.BiConsumer;
 import java.util.stream.Collectors;
 import javax.swing.BorderFactory;
@@ -19,22 +21,23 @@ import javax.swing.SwingConstants;
 import net.runelite.client.ui.ColorScheme;
 import net.runelite.client.ui.FontManager;
 
-/** The bingo tab: the own card or the group's race, with details of the square that is picked. */
+/** The bingo tab: the own card, the team's or the race, with details of the square that is picked. */
 class BingoPanel extends JPanel
 {
 	private final TaskService service;
 	private final GroupService group;
-	private final JButton own = Ui.button("My card", "Only for you");
-	private final JButton shared = Ui.button("Group race", "The same card for everyone in your party");
-	private final JPanel switcher = Ui.pair(own, shared);
-	private final JPanel standings = Ui.column(2);
+	private final Map<BingoKind, JButton> kinds = new EnumMap<>(BingoKind.class);
+	private final JLabel firstLine = Ui.text("");
+	private final JLabel fullCard = Ui.text("");
+	private final PeopleView standings = new PeopleView((m, d) -> { });
 	private final JLabel summary = Ui.heading("");
 	private final JPanel card = new JPanel();
 	private final List<Square> squares = new ArrayList<>();
 	private final JPanel details = Ui.column(6);
 	private final JLabel title = Ui.heading("");
 	private final JLabel where = Ui.text("");
-	private final JLabel doneBy = Ui.text("");
+	private final JLabel others = Ui.heading("");
+	private final PeopleView people;
 	private final JProgressBar bar = new JProgressBar(0, 1000);
 	private final JPanel controls = new JPanel(new GridLayout(1, 0, 4, 0));
 	private final DropsView drops;
@@ -42,8 +45,8 @@ class BingoPanel extends JPanel
 	private final JComboBox<String> size = new JComboBox<>(new String[]{"3 x 3", "5 x 5"});
 	private final JButton roll = Ui.mainButton("");
 
-	private boolean race;
-	private Bingo lastRace;
+	private BingoKind kind = BingoKind.OWN;
+	private final Map<BingoKind, Bingo> last = new EnumMap<>(BingoKind.class);
 	private Bingo shown;
 	private int picked;
 	private boolean confirm;
@@ -80,6 +83,7 @@ class BingoPanel extends JPanel
 		this.service = service;
 		this.group = group;
 		drops = new DropsView(itemIcons);
+		people = new PeopleView((member, delta) -> group.adjust(member, kind, picked, delta));
 		setOpaque(false);
 		card.setOpaque(false);
 
@@ -93,15 +97,30 @@ class BingoPanel extends JPanel
 		controls.add(more);
 		details.add(title);
 		details.add(where);
-		details.add(doneBy);
 		details.add(bar);
 		details.add(controls);
+		details.add(others);
+		details.add(people);
 		details.add(drops);
 
 		roll.addActionListener(e -> roll(onChange));
-		own.addActionListener(e -> show(false, onChange));
-		shared.addActionListener(e -> show(true, onChange));
+		JPanel switcher = new JPanel(new GridLayout(1, 0, 2, 0));
+		switcher.setOpaque(false);
+		for (BingoKind k : BingoKind.values())
+		{
+			JButton b = Ui.button(k.getTitle(), k.getHelp());
+			b.addActionListener(e ->
+			{
+				kind = k;
+				confirm = false;
+				onChange.run();
+			});
+			kinds.put(k, b);
+			switcher.add(b);
+		}
 		add(switcher);
+		add(firstLine);
+		add(fullCard);
 		add(standings);
 		add(summary);
 		add(card);
@@ -111,71 +130,58 @@ class BingoPanel extends JPanel
 		add(roll);
 	}
 
-	private void show(boolean group, Runnable onChange)
-	{
-		race = group;
-		confirm = false;
-		onChange.run();
-	}
-
 	private void adjust(int delta, Runnable onChange)
 	{
 		service.adjust(shown.getCells().get(picked), delta);
-		if (race)
-		{
-			group.sendRaceProgress();
-		}
+		group.sendChanges();
 		onChange.run();
 	}
 
 	private void roll(Runnable onChange)
 	{
 		int n = size.getSelectedIndex() == 0 ? 3 : 5;
-		if (isOpen() && !confirm)
+		if (group.isCardOpen(kind) && !confirm)
 		{
 			confirm = true;
 		}
 		else
 		{
 			confirm = false;
-			if (!race)
+			if (kind == BingoKind.OWN)
 			{
 				service.rollBingo(n);
 			}
 			else if (group.getParty().isInParty())
 			{
-				group.rollRace(n);
+				group.rollCard(kind, n);
 			}
 			else
 			{
-				service.setRace(null);
+				service.setBingo(kind, null);
 			}
 		}
 		onChange.run();
 	}
 
-	/** Whether there is something to lose on the card that is shown. */
-	private boolean isOpen()
-	{
-		Bingo b = race ? service.getRace() : service.getBingo();
-		return race && group.getParty().isInParty() ? group.isRaceOpen() : b != null && b.isStarted() && !b.isComplete();
-	}
-
 	void refresh()
 	{
 		boolean in = group.getParty().isInParty();
-		if (service.getRace() != lastRace)
+		for (BingoKind k : new BingoKind[]{BingoKind.RACE, BingoKind.TEAM})
 		{
-			// Show a new race right away
-			lastRace = service.getRace();
-			race = lastRace != null && in;
+			if (service.getBingo(k) != last.get(k))
+			{
+				// Show a new card of the group right away
+				last.put(k, service.getBingo(k));
+				kind = last.get(k) != null && in ? k : kind;
+			}
 		}
-		race &= in || lastRace != null;
-		switcher.setVisible(in || lastRace != null);
-		paint(own, !race);
-		paint(shared, race);
+		kinds.forEach((k, button) ->
+		{
+			button.setBackground(k == kind ? Ui.PAPER : ColorScheme.DARKER_GRAY_COLOR);
+			button.setForeground(k == kind ? Ui.BROWN : ColorScheme.LIGHT_GRAY_COLOR);
+		});
 
-		Bingo b = race ? lastRace : service.getBingo();
+		Bingo b = service.getBingo(kind);
 		if (b != shown)
 		{
 			shown = b;
@@ -183,27 +189,24 @@ class BingoPanel extends JPanel
 			build();
 		}
 		boolean has = b != null;
-		confirm &= isOpen();
+		confirm &= group.isCardOpen(kind);
 		summary.setVisible(has);
 		card.setVisible(has);
 		details.setVisible(has);
-		boolean remove = race && !in;
-		size.setVisible(!remove);
-		roll.setText(race ? (remove ? (confirm ? "Yes, remove it" : "Remove this card")
-			: confirm ? "Start a new one anyway" : has ? "New group race" : "Start a group race")
-			: confirm ? "Drop it and make new" : has ? "New card" : "Make a bingo card");
+
+		boolean mine = kind == BingoKind.OWN;
+		boolean remove = !mine && !in;
+		boolean canRoll = mine || group.isOwner();
+		size.setVisible(canRoll);
+		roll.setVisible(canRoll || remove && has);
+		String name = mine ? "card" : kind == BingoKind.TEAM ? "team card" : "race";
+		roll.setText(remove ? (confirm ? "Yes, remove it" : "Remove this card")
+			: confirm ? "Drop it and make new" : has ? "New " + name : mine ? "Make a bingo card" : "Start a " + name);
 		roll.setEnabled(service.getStore().isReady() && (remove || !service.getPool().isEmpty()));
-		String n = !service.getStore().isReady() ? "Log in to make a card. Each account has its own."
-			: remove ? (confirm ? "Your squares will be lost. Click again to remove the card."
-				: "You're not in a party. Your squares still count, and your group sees them when you're back.")
-			: confirm ? (race ? "This race isn't over. Click again to give the whole group a new card."
-				: "You have progress on this card. Click again to drop it.")
-			: has ? "" : race ? "Everyone in the party gets the same card and fills in their own. Who gets the first line, and who finishes the card first?"
-			: "Every square is a boss task. They all count at the same time, so finish them in any order.";
+		String n = note(has, in, canRoll);
 		note.setText(Ui.wrapped(n));
 		note.setVisible(!n.isEmpty());
-		List<GroupService.Standing> players = race ? group.getStandings() : List.of();
-		showStandings(players);
+		showEveryone();
 		if (!has)
 		{
 			return;
@@ -225,43 +228,101 @@ class BingoPanel extends JPanel
 		title.setText(Ui.wrapped(service.describe(t)));
 		where.setText(boss.getWhere());
 		TaskView.fill(bar, t);
-		controls.setVisible(t.getGoal() == GoalType.KILLS);
+		controls.setVisible(t.getGoal() == GoalType.KILLS && (mine || group.canAdjust(b.getParty())));
 		drops.show(t, boss);
-		String names = players.stream().filter(p -> p.has(picked)).map(GroupService.Standing::getName).collect(Collectors.joining(", "));
-		doneBy.setText(Ui.wrapped("Done by: " + Ui.escape(names)));
-		doneBy.setVisible(!names.isEmpty());
+		List<PeopleView.Person> on = mine ? List.of() : kind == BingoKind.TEAM ? helpers(b, t) : racers(t);
+		others.setText(kind == BingoKind.TEAM ? "Who did what" : "The others");
+		others.setVisible(!on.isEmpty());
+		people.show(on);
 	}
 
-	private static void paint(JButton b, boolean on)
+	private String note(boolean has, boolean in, boolean canRoll)
 	{
-		b.setBackground(on ? Ui.PAPER : ColorScheme.DARKER_GRAY_COLOR);
-		b.setForeground(on ? Ui.BROWN : ColorScheme.LIGHT_GRAY_COLOR);
-	}
-
-	private void showStandings(List<GroupService.Standing> players)
-	{
-		standings.removeAll();
-		standings.setVisible(!players.isEmpty());
-		if (players.isEmpty())
+		if (!service.getStore().isReady())
 		{
-			return;
+			return "Log in to make a card. Each account has its own.";
 		}
-		GroupService.Standing first = GroupService.firstLine(players);
-		boolean won = players.get(0).getCardAt() > 0;
-		standings.add(prize("First line", first));
-		standings.add(prize("Full card", won ? players.get(0) : null));
-		for (GroupService.Standing p : players)
+		if (kind == BingoKind.OWN)
 		{
-			standings.add(Ui.row(p.getName(), p.getDone() + " / " + shown.getCells().size() + ", "
-				+ p.getLines() + (p.getLines() == 1 ? " line" : " lines"), p.getCardAt() > 0));
+			return confirm ? "You have progress on this card. Click again to drop it."
+				: has ? "" : "Every square is a boss task. They all count at the same time, so finish them in any order.";
 		}
+		boolean team = kind == BingoKind.TEAM;
+		if (!in)
+		{
+			return !has ? (team ? "Fill in one bingo card together with your friends. " : "Race your friends on the same bingo card. ")
+				+ "Make a party in the Group tab, or join one with a code."
+				: confirm ? "Your squares will be lost. Click again to remove the card."
+				: "You're not in a party. What you do still counts, and the others see it when you're back.";
+		}
+		if (confirm)
+		{
+			return team ? "Your team has progress on this card. Click again to drop it for everyone."
+				: "This race isn't over. Click again to give the whole group a new card.";
+		}
+		String what = has ? "" : team ? "Everyone in the party works on the same card, and everything you do adds up. "
+			: "Everyone in the party gets the same card and fills in their own. Who gets the first line, and who finishes the card first? ";
+		return canRoll ? what : what + who(group.getOwnerName(), "start a new card");
 	}
 
-	private static JLabel prize(String what, GroupService.Standing winner)
+	/** Tells who has to do something only the owner can. */
+	static String who(String owner, String what)
 	{
-		JLabel l = Ui.text(what + ": " + (winner == null ? "nobody yet" : winner.getName()));
+		return owner == null ? "This party has no owner yet. Choose one in the Group tab."
+			: "Only the owner, " + Ui.escape(owner) + ", can " + what + ".";
+	}
+
+	/** The list above the card. */
+	private void showEveryone()
+	{
+		List<PeopleView.Person> list = new ArrayList<>();
+		boolean race = kind == BingoKind.RACE && shown != null;
+		firstLine.setVisible(race);
+		fullCard.setVisible(race);
+		if (race)
+		{
+			List<GroupService.Standing> players = group.getStandings();
+			prize(firstLine, "First line", GroupService.firstLine(players));
+			prize(fullCard, "Full card", players.get(0).getCardAt() > 0 ? players.get(0) : null);
+			players.forEach(p -> list.add(new PeopleView.Person(p.getMember(), p.getName(), p.getDone() + " / " + shown.getCells().size()
+				+ ", " + p.getLines() + (p.getLines() == 1 ? " line" : " lines"), p.getCardAt() > 0, false)));
+		}
+		else if (kind == BingoKind.TEAM && shown != null)
+		{
+			shown.getShares().forEach((player, s) -> list.add(new PeopleView.Person(0, player.equals(shown.getPlayer()) ? "You" : s.getName(),
+				Task.kills(s.getKills()), false, false)));
+		}
+		standings.show(list);
+	}
+
+	private static void prize(JLabel l, String what, GroupService.Standing winner)
+	{
+		l.setText(what + ": " + (winner == null ? "nobody yet" : winner.getName()));
 		l.setForeground(winner == null ? ColorScheme.LIGHT_GRAY_COLOR : Ui.YELLOW);
-		return l;
+	}
+
+	/** How far the others in the race are with the picked square. */
+	private List<PeopleView.Person> racers(Task t)
+	{
+		return group.getStandings().stream().filter(p -> !p.isMe()).map(p ->
+		{
+			int kills = p.getKills(picked);
+			boolean done = p.has(picked);
+			return new PeopleView.Person(p.getMember(), p.getName(), t.getGoal() == GoalType.KILLS && kills >= 0
+				? Math.min(kills, t.getAmount()) + " / " + t.getAmount() : done ? "Done" : "Not yet", done,
+				t.getGoal() == GoalType.KILLS && group.isOwner());
+		}).collect(Collectors.toList());
+	}
+
+	/** What everyone on the team did for the picked square. */
+	private List<PeopleView.Person> helpers(Bingo b, Task t)
+	{
+		List<PeopleView.Person> list = new ArrayList<>();
+		b.getShares().forEach((player, s) -> s.getParts().stream().filter(p -> p.getSquare() == picked).forEach(p ->
+			list.add(new PeopleView.Person(0, player.equals(b.getPlayer()) ? "You" : s.getName(),
+				p.getUnique() != null ? p.getUnique() : t.getGoal() == GoalType.GP ? Boss.shortNumber(p.getValue()) + " gp"
+					: Task.kills(p.getKills()), p.getUnique() != null, false))));
+		return list;
 	}
 
 	private void build()

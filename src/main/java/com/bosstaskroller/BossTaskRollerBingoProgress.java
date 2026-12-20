@@ -21,4 +21,6 @@ class BossTaskRollerBingoProgress extends PartyMemberMessage
 	/** When the first line and the whole card were done, or 0. */
 	long lineAt;
 	long cardAt;
+	/** Kills on each square, or null from version 1.2. */
+	int[] kills;
 }

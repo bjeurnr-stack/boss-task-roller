@@ -21,6 +21,10 @@ interface PartyLink
 
 	boolean isMe(long memberId);
 
+	/** This player's name as the party sees it, or null if not known yet. */
+	@Nullable
+	String getMyName();
+
 	/** Name to show for a member, never null. */
 	String getName(long memberId);
 }

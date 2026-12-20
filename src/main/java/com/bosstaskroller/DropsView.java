@@ -55,9 +55,9 @@ class DropsView extends JPanel
 				: "No drops yet.")), BorderLayout.CENTER);
 			return;
 		}
-		JLabel value = Ui.text(QuantityFormatter.quantityToStackSize(t.getTotalValue()) + " gp");
+		JLabel value = Ui.text(QuantityFormatter.quantityToStackSize(t.getOwnValue()) + " gp");
 		value.setForeground(Ui.YELLOW);
-		value.setToolTipText(QuantityFormatter.formatNumber(t.getTotalValue()) + " gp");
+		value.setToolTipText(QuantityFormatter.formatNumber(t.getOwnValue()) + " gp");
 		top.add(value, BorderLayout.EAST);
 
 		JPanel grid = new JPanel(new GridLayout(0, PER_ROW, 1, 1));

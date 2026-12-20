@@ -22,4 +22,6 @@ class TaskState
 	private String groupParty;
 	/** This player's copy of the card the group races on. */
 	private Bingo race;
+	/** The card the team fills in together. */
+	private Bingo team;
 }

@@ -33,6 +33,10 @@ class Task
 	private boolean running;
 	/** Rolled for the group. */
 	private boolean group;
+	/** What the others did for it, on a team card. */
+	private int otherKills;
+	private long otherValue;
+	private String otherUnique;
 
 	/**
 	 * The two sources back each other up: a team kill may give no loot, and some bosses
@@ -43,9 +47,15 @@ class Task
 		return Math.max(kcKills, lootKills);
 	}
 
+	/** This player's part, which a correction can bring below 0 on a team card. */
+	int getOwnKills()
+	{
+		return tracked() + manual;
+	}
+
 	int getKills()
 	{
-		return Math.max(0, tracked() + manual);
+		return Math.max(0, getOwnKills() + otherKills);
 	}
 
 	/** Progress in the same unit as the amount. */
@@ -55,7 +65,7 @@ class Task
 		switch (goal)
 		{
 			case UNIQUE:
-				done = unique == null ? 0 : 1;
+				done = anyUnique() == null ? 0 : 1;
 				break;
 			case GP:
 				done = getTotalValue();
@@ -72,7 +82,7 @@ class Task
 	/** Whether there is anything to lose by dropping this task. */
 	boolean isStarted()
 	{
-		return getKills() > 0 || elapsed > 0 || !drops.isEmpty();
+		return getKills() > 0 || elapsed > 0 || getTotalValue() > 0 || !drops.isEmpty() || otherUnique != null;
 	}
 
 	void adjust(int delta)
@@ -82,7 +92,7 @@ class Task
 		{
 			target = Math.max(0, Math.min(amount, Math.min(amount, getKills()) + delta));
 		}
-		manual = target - tracked();
+		manual = target - tracked() - otherKills;
 	}
 
 	boolean isComplete()
@@ -96,9 +106,20 @@ class Task
 		return goal != GoalType.TIME || running;
 	}
 
-	long getTotalValue()
+	/** Value of this player's drops. */
+	long getOwnValue()
 	{
 		return drops.stream().mapToLong(Drop::getValue).sum();
+	}
+
+	long getTotalValue()
+	{
+		return getOwnValue() + otherValue;
+	}
+
+	private String anyUnique()
+	{
+		return unique != null ? unique : otherUnique;
 	}
 
 	void addDrop(Drop d)
@@ -121,7 +142,7 @@ class Task
 		switch (goal)
 		{
 			case UNIQUE:
-				return unique != null ? unique : kills(getKills());
+				return anyUnique() != null ? anyUnique() : kills(getKills());
 			case GP:
 				return Boss.shortNumber(getTotalValue()) + " / " + Boss.shortNumber(amount);
 			case TIME:

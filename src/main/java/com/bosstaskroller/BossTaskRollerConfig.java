@@ -128,7 +128,7 @@ public interface BossTaskRollerConfig extends Config
 	@ConfigItem(
 		keyName = "notifyGroup",
 		name = "Notify about the group",
-		description = "Send a notification when your party gets a new task or race, or when someone finishes it or gets a bingo line",
+		description = "Send a notification when your party gets a new task or card, and when someone finishes a task, a team square or a bingo line",
 		position = 6
 	)
 	default Notification notifyGroup()

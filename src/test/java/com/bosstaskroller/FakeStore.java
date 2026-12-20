@@ -13,6 +13,7 @@ class FakeStore implements TaskStore
 	private boolean ready = true;
 	private String state;
 	private Set<String> excluded;
+	private String owners;
 	private TaskSize size = TaskSize.NORMAL;
 	private Set<GoalType> goals = EnumSet.of(GoalType.KILLS);
 	// The wrong way round on purpose
@@ -54,5 +55,17 @@ class FakeStore implements TaskStore
 	public void saveExcluded(Set<String> ids)
 	{
 		excluded = new HashSet<>(ids);
+	}
+
+	@Override
+	public String loadOwners()
+	{
+		return owners;
+	}
+
+	@Override
+	public void saveOwners(String json)
+	{
+		owners = json;
 	}
 }

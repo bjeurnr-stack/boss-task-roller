@@ -17,6 +17,7 @@ import java.util.function.Predicate;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 import javax.annotation.Nullable;
+import lombok.Getter;
 import lombok.Setter;
 import lombok.extern.slf4j.Slf4j;
 
@@ -32,6 +33,8 @@ class TaskService
 	private final TaskStore store;
 	private final Random random;
 	private final Set<String> excluded = new HashSet<>();
+	@Getter
+	private final Owners owners;
 	private TaskState state = new TaskState();
 	/** Told about goals that were reached by playing, not with the buttons. */
 	@Setter
@@ -42,6 +45,7 @@ class TaskService
 		this.gson = gson;
 		this.store = store;
 		this.random = random;
+		owners = new Owners(gson, store);
 		for (Boss b : list)
 		{
 			bosses.put(b.getId(), b);
@@ -78,13 +82,13 @@ class TaskService
 		{
 			state.setGroup(null);
 		}
-		if (state.getBingo() != null && !state.getBingo().getCells().stream().allMatch(this::isKnown))
+		for (BingoKind kind : BingoKind.values())
 		{
-			state.setBingo(null);
-		}
-		if (state.getRace() != null && !state.getRace().getCells().stream().allMatch(this::isKnown))
-		{
-			state.setRace(null);
+			Bingo b = getBingo(kind);
+			if (b != null && !b.getCells().stream().allMatch(this::isKnown))
+			{
+				putBingo(kind, null);
+			}
 		}
 		state.getFinished().removeIf(t -> !isKnown(t));
 		// A clock never runs on from an earlier session
@@ -190,10 +194,38 @@ class TaskService
 		return state.getRace();
 	}
 
-	void setRace(@Nullable Bingo b)
+	/** The card the team fills in together. */
+	@Nullable
+	Bingo getTeam()
 	{
-		state.setRace(b);
+		return state.getTeam();
+	}
+
+	@Nullable
+	Bingo getBingo(BingoKind kind)
+	{
+		return kind == BingoKind.OWN ? state.getBingo() : kind == BingoKind.RACE ? state.getRace() : state.getTeam();
+	}
+
+	void setBingo(BingoKind kind, @Nullable Bingo b)
+	{
+		putBingo(kind, b);
 		save();
+	}
+
+	private void putBingo(BingoKind kind, @Nullable Bingo b)
+	{
+		switch (kind)
+		{
+			case RACE:
+				state.setRace(b);
+				break;
+			case TEAM:
+				state.setTeam(b);
+				break;
+			default:
+				state.setBingo(b);
+		}
 	}
 
 	@Nullable
@@ -471,10 +503,16 @@ class TaskService
 		return list;
 	}
 
-	/** The own card and the group's, as far as there are any. */
+	/** The own card, the race and the team's, as far as there are any. */
 	private List<Bingo> cards()
 	{
-		return Stream.of(state.getBingo(), state.getRace()).filter(Objects::nonNull).collect(Collectors.toList());
+		return Stream.of(state.getBingo(), state.getRace(), state.getTeam()).filter(Objects::nonNull).collect(Collectors.toList());
+	}
+
+	/** Tasks on different cards can be equal, so this looks for the very same one. */
+	private static boolean isOn(@Nullable Bingo b, Task task)
+	{
+		return b != null && b.getCells().stream().anyMatch(t -> t == task);
 	}
 
 	/** Runs an event on every active task and reports the goals it reached. Returns true if any used it. */
@@ -494,7 +532,8 @@ class TaskService
 			if (!was && t.isComplete())
 			{
 				onReached.accept((t == state.getCurrent() ? "Boss task done: " : t == state.getGroup() ? "Group task done: "
-					: t.isGroup() ? "Race square done: " : "Bingo square done: ") + describe(t));
+					: isOn(state.getTeam(), t) ? "Team square done: " : isOn(state.getRace(), t) ? "Race square done: "
+					: "Bingo square done: ") + describe(t));
 			}
 		}
 		for (int i = 0; i < lines.length; i++)
@@ -502,7 +541,7 @@ class TaskService
 			Bingo b = cards.get(i);
 			if (b.getLines() > lines[i])
 			{
-				onReached.accept((b == state.getRace() ? "Group race: bingo! " : "Bingo! ")
+				onReached.accept((b == state.getRace() ? "Group race: bingo! " : b == state.getTeam() ? "Team bingo! " : "Bingo! ")
 					+ (b.isComplete() ? "Your whole card is done." : "You finished a line."));
 			}
 		}
@@ -589,7 +628,11 @@ class TaskService
 
 	void save()
 	{
-		cards().forEach(b -> b.updateTimes(System.currentTimeMillis()));
+		for (Bingo b : cards())
+		{
+			b.updateShare();
+			b.updateTimes(System.currentTimeMillis());
+		}
 		store.saveState(gson.toJson(state));
 	}
 }

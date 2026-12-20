@@ -1,7 +1,10 @@
 package com.bosstaskroller;
 
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
+import javax.annotation.Nullable;
 import lombok.Data;
 
 /** A square card of tasks that all count at the same time. New fields need a default, as old saves don't have them. */
@@ -15,10 +18,14 @@ class Bingo
 	/** When the first line and the whole card were done, or 0. */
 	private long lineAt;
 	private long cardAt;
-	/** Same for everyone in a race, null on an own card. */
+	/** Same for everyone in the group, null on an own card. */
 	private String id;
-	/** Code of the party that races on this card. */
+	/** Code of the party the card belongs to. */
 	private String party;
+	/** Made up name of this player on a team card, null on other cards. */
+	private String player;
+	/** What everyone did for the team card, this player included. */
+	private Map<String, Share> shares = new LinkedHashMap<>();
 
 	int getDone()
 	{
@@ -49,6 +56,64 @@ class Bingo
 	int getLines()
 	{
 		return lines(size, getSquares());
+	}
+
+	@Nullable
+	Share getOwnShare()
+	{
+		return player == null ? null : shares.get(player);
+	}
+
+	/** Writes down what this player did for the team. */
+	void updateShare()
+	{
+		if (player == null)
+		{
+			return;
+		}
+		List<Share.Part> parts = new ArrayList<>();
+		for (int i = 0; i < cells.size(); i++)
+		{
+			Task t = cells.get(i);
+			if (t.getOwnKills() != 0 || t.getOwnValue() > 0 || t.getUnique() != null)
+			{
+				parts.add(new Share.Part(i, t.getOwnKills(), t.getOwnValue(), t.getUnique()));
+			}
+		}
+		Share mine = shares.computeIfAbsent(player, p -> new Share());
+		if (mine.getVersion() == 0 || !parts.equals(mine.getParts()))
+		{
+			mine.setVersion(mine.getVersion() + 1);
+			mine.setParts(parts);
+		}
+	}
+
+	/** Counts what the others did on the squares. */
+	void addOthers()
+	{
+		for (Task t : cells)
+		{
+			t.setOtherKills(0);
+			t.setOtherValue(0);
+			t.setOtherUnique(null);
+		}
+		shares.forEach((p, share) ->
+		{
+			if (p.equals(player))
+			{
+				return;
+			}
+			for (Share.Part part : share.getParts())
+			{
+				Task t = cells.get(part.getSquare());
+				t.setOtherKills(t.getOtherKills() + part.getKills());
+				t.setOtherValue(t.getOtherValue() + part.getValue());
+				if (part.getUnique() != null)
+				{
+					t.setOtherUnique(part.getUnique());
+				}
+			}
+		});
 	}
 
 	/** Keeps the finish times right, also when a kill is taken back. */

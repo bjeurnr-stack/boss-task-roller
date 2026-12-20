@@ -66,6 +66,12 @@ public class PanelPreview
 		}
 
 		@Override
+		public String getMyName()
+		{
+			return "Me";
+		}
+
+		@Override
 		public String getName(long memberId)
 		{
 			return memberId == 1 ? "Friend One" : "<b>Friend Two";
@@ -138,6 +144,8 @@ public class PanelPreview
 
 		shot("7", 2);
 		inParty = true;
+		shot("14", 2);
+		group.becomeOwner();
 		shot("8", 2);
 		BossTaskRollerTask m = new BossTaskRollerTask("00000000-0000-0000-0000-000000000001", "cerberus", GoalType.KILLS, 40, 1);
 		m.setMemberId(1);
@@ -151,7 +159,7 @@ public class PanelPreview
 		}
 		shot("9", 2);
 		shot("12", 1);
-		group.rollRace(3);
+		group.rollCard(BingoKind.RACE, 3);
 		for (int i : new int[]{0, 1, 4})
 		{
 			service.getRace().getCells().get(i).setManual(500);
@@ -160,11 +168,32 @@ public class PanelPreview
 		}
 		for (int i = 1; i < 3; i++)
 		{
-			BossTaskRollerBingoProgress p = new BossTaskRollerBingoProgress(service.getRace().getId(), i == 1 ? 7 : 511, 5 - i, i == 1 ? 0 : 9);
+			BossTaskRollerBingoProgress p = new BossTaskRollerBingoProgress(service.getRace().getId(), i == 1 ? 7 : 511, 5 - i, i == 1 ? 0 : 9, new int[]{4, 5, 6, 7, 8, 9, 0, 0, 0});
 			p.setMemberId(i);
 			group.onRaceProgress(p);
 		}
 		shot("13", 1);
+		group.rollCard(BingoKind.TEAM, 5);
+		Bingo team = service.getTeam();
+		for (int i = 0; i < 25; i++)
+		{
+			team.getCells().get(i).setGoal(GoalType.KILLS);
+			team.getCells().get(i).setAmount(20);
+		}
+		service.adjust(team.getCells().get(0), 4);
+		for (int i = 1; i < 3; i++)
+		{
+			List<Share.Part> parts = List.of(new Share.Part(0, 5 * i, 0, null), new Share.Part(5 + i, 20, 0, null), new Share.Part(11, 8, 0, null));
+			BossTaskRollerShare sh = new BossTaskRollerShare(team.getId(), "00000000-0000-0000-0000-00000000000" + i,
+				PARTY.getName(i), 1, parts, true);
+			sh.setMemberId(i);
+			group.onShare(sh);
+		}
+		shot("15", 1);
+		// The same as someone who is not the owner
+		service.getOwners().put(new Owners.Owner(PARTY.getCode(), "x", 1, "Friend One", false));
+		shot("16", 1);
+		shot("17", 2);
 		service.finishGroup();
 		shot("10", 3);
 		shot("11", 4);
